@@ -50,6 +50,18 @@ class InvitationServiceTest(unittest.TestCase):
         self.assertTrue(document.startswith(b'PK'))
         self.assertGreater(len(document), 10_000)
 
+    def test_reportlab_fallback_generates_pdf(self):
+        with app.connect(self.db_path) as db:
+            _, document, _ = app.prepare_invitation(db, 1, 'Fang Liu', '1')
+        original_status = app.engine_status
+        try:
+            app.engine_status = lambda: {'available': True, 'engine': 'ReportLab', 'executable': None}
+            pdf = app.export_pdf(document)
+        finally:
+            app.engine_status = original_status
+        self.assertTrue(pdf.startswith(b'%PDF-'))
+        self.assertGreater(len(pdf), 2_000)
+
     def test_conference_metadata_uses_current_location(self):
         self.assertEqual(setup_ieir2026.CONFERENCE['location'], 'Nilai University, Malaysia')
 

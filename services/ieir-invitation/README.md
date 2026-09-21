@@ -28,3 +28,7 @@ The service listens only on `127.0.0.1:18766`. The IntelliConference gateway
 proxies `/invitation/` to it and injects the public API key server-side. Admin
 writes still require `X-Admin-Key`. The runtime SQLite database and secrets live
 under `/opt/intelliconf/shared`, outside immutable release directories.
+
+PDF export prefers Microsoft Word or LibreOffice when installed. A deterministic
+ReportLab renderer is the production fallback, so PDF generation remains
+available on a small server without installing a desktop office suite.
