@@ -31,3 +31,8 @@ deploy/.env
 deploy/app/
 deploy/frontend/
 deploy/data/
+# IEIR invitation service runtime
+services/ieir-invitation/__pycache__/
+services/ieir-invitation/tests/__pycache__/
+services/ieir-invitation/*.sqlite3
+services/ieir-invitation/.venv/

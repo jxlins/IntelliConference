@@ -11,6 +11,7 @@ export type ConferenceRouteName =
   | 'ConferenceMailAccount'
   | 'AuthorDiscovery'
   | 'ElectronicSeal'
+  | 'InvitationLetter'
 
 function firstQueryValue(value: unknown) {
   return Array.isArray(value) ? value[0] : value

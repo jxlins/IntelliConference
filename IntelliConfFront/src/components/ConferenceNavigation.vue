@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowDown, ArrowLeft, Calendar, Message, Setting, Stamp, UserFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowLeft, Calendar, Message, Setting, Stamp, Tickets, UserFilled } from '@element-plus/icons-vue'
 import { conferenceLocation, getConferenceId, type ConferenceRouteName } from '../router/navigation'
 
 interface NavigationLeaf {
@@ -62,6 +62,12 @@ const navigationGroups: NavigationGroup[] = [
     icon: Stamp,
     defaultName: 'ElectronicSeal',
     items: [{ name: 'ElectronicSeal', label: '电子印章' }],
+  },
+  {
+    label: '邀请函',
+    icon: Tickets,
+    defaultName: 'InvitationLetter',
+    items: [{ name: 'InvitationLetter', label: '作者邀请函' }],
   },
 ]
 

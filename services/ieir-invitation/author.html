@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IEIR 2026 — Invitation Letter</title>
+<!--
+  ============================================================
+  IEIR 2026 Author-side Invitation Letter Widget
+  ------------------------------------------------------------
+  Two ways to integrate (see 接入说明.md):
+  1. iframe embed: <iframe src="https://your-invitation-service/author.html"
+       style="width:100%;height:720px;border:0"></iframe>
+  2. Copy the block from <div id="invitation-widget"> to </script>
+     below into your page and adjust CONFIG.
+     All styles are scoped inside #invitation-widget.
+  ============================================================
+-->
+<style>
+  body{margin:0;background:#f3f6fa;font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+</style>
+</head>
+<body>
+
+<!-- ======= Widget start: copy this whole block into your page ======= -->
+<div id="invitation-widget">
+<style>
+#invitation-widget{max-width:720px;margin:0 auto;background:#fff;border:1px solid #dce4ec;border-radius:14px;padding:32px;color:#17283e;font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+#invitation-widget .iw-head{text-align:center;margin-bottom:24px}
+#invitation-widget .iw-title{font-size:22px;font-weight:700;margin:0 0 4px}
+#invitation-widget .iw-sub{font-size:13px;color:#5b6b7d;margin:0}
+#invitation-widget label{display:block;margin:16px 0 6px;font-weight:600;font-size:14px}
+#invitation-widget input{width:100%;padding:11px 12px;border:1px solid #b9c7d4;border-radius:8px;font:inherit;box-sizing:border-box}
+#invitation-widget input:focus{outline:2px solid #176b78;border-color:#176b78}
+#invitation-widget .iw-btn{display:inline-block;border:0;border-radius:8px;background:#176b78;color:#fff;padding:11px 20px;font:inherit;font-weight:600;cursor:pointer;margin-top:18px}
+#invitation-widget .iw-btn:hover{background:#12525d}
+#invitation-widget .iw-btn[disabled]{opacity:.45;cursor:default}
+#invitation-widget .iw-btn.iw-secondary{background:#eaf0f5;color:#244d62}
+#invitation-widget .iw-msg{margin-top:16px;padding:12px 14px;border-radius:8px;font-size:14px;white-space:pre-wrap}
+#invitation-widget .iw-msg.iw-ok{background:#e9f7ee;color:#1e6b3a;border:1px solid #bfe5cc}
+#invitation-widget .iw-msg.iw-err{background:#fff0ed;color:#9c3224;border:1px solid #f3cdc4}
+#invitation-widget .iw-paper{margin-top:14px;padding:14px;border:1px solid #bfe5cc;background:#f2fbf5;border-radius:8px;font-size:14px}
+#invitation-widget .iw-preview{width:100%;height:520px;border:1px solid #dce4ec;border-radius:8px;margin-top:18px;background:#fff}
+#invitation-widget .iw-hint{font-size:12.5px;color:#6a7a8b;margin-top:6px}
+#invitation-widget .iw-row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+#invitation-widget [hidden]{display:none!important}
+</style>
+
+<div class="iw-head">
+  <p class="iw-title">Invitation Letter Retrieval</p>
+  <p class="iw-sub">IEIR 2026 · Enter your name and paper ID to download your invitation letter</p>
+</div>
+
+<label for="iw-name">Full Name</label>
+<input id="iw-name" maxlength="100" autocomplete="name" placeholder="e.g. Fang Liu">
+<p class="iw-hint">Please enter your full name exactly as it appears in the acceptance list.</p>
+
+<label for="iw-paper">Paper ID</label>
+<input id="iw-paper" maxlength="100" autocomplete="off" placeholder="e.g. 1">
+<p class="iw-hint">The numeric paper ID from your acceptance notification.</p>
+
+<button id="iw-check" class="iw-btn">Check Acceptance</button>
+
+<div id="iw-msg" class="iw-msg" hidden></div>
+<div id="iw-paper-card" class="iw-paper" hidden></div>
+
+<div class="iw-row">
+  <button id="iw-generate" class="iw-btn" disabled>Generate PDF</button>
+  <a id="iw-download" class="iw-btn" hidden>Download PDF</a>
+</div>
+
+<div id="iw-empty" class="iw-hint" style="text-align:center;padding:48px 12px;border:1px dashed #ccd7df;border-radius:8px;margin-top:18px">
+  Your invitation letter preview will appear here.
+</div>
+<iframe id="iw-preview" class="iw-preview" hidden title="Invitation letter preview"></iframe>
+
+<script>
+(function () {
+  /* ====== Integration config (adjust when embedding into your site) ====== */
+  var query = new URLSearchParams(window.location.search);
+  var requestedConferenceId = Number(query.get('conference_id'));
+  var CONFIG = {
+    apiBase: window.location.pathname.startsWith('/invitation/') ? '/invitation' : '',
+    conferenceId: Number.isInteger(requestedConferenceId) && requestedConferenceId > 0 ? requestedConferenceId : 1,
+    invitationKey: '' // Production gateway injects the service key; direct deployments may set this value.
+  };
+  /* ====================================================================== */
+
+  var $ = function (id) { return document.getElementById(id); };
+  var eligible = null, blobUrl = null, busy = false;
+
+  function msg(text, ok) {
+    var box = $('iw-msg');
+    box.textContent = text;
+    box.className = 'iw-msg ' + (ok ? 'iw-ok' : 'iw-err');
+    box.hidden = !text;
+  }
+  function reset() {
+    eligible = null;
+    $('iw-paper-card').hidden = true;
+    $('iw-generate').disabled = true;
+    $('iw-download').hidden = true;
+    $('iw-preview').hidden = true;
+    $('iw-empty').hidden = false;
+    $('iw-msg').hidden = true;
+    if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
+  }
+  function post(path, payload) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (CONFIG.invitationKey) headers['X-Invitation-Key'] = CONFIG.invitationKey;
+    return fetch(CONFIG.apiBase + path, { method: 'POST', headers: headers, body: JSON.stringify(payload) });
+  }
+
+  $('iw-name').oninput = reset;
+  $('iw-paper').oninput = reset;
+
+  $('iw-check').onclick = async function () {
+    if (busy) return;
+    reset();
+    var name = $('iw-name').value.trim(), paper = $('iw-paper').value.trim();
+    if (!name || !paper) { msg('Please fill in both your name and paper ID.', false); return; }
+    busy = true; this.textContent = 'Checking…';
+    try {
+      var response = await post('/api/eligibility', { conference_id: CONFIG.conferenceId, name: name, paper_number: paper });
+      var body = await response.json();
+      if (!response.ok) throw new Error(body.error || 'Request failed');
+      if (!body.eligible) {
+        msg('No accepted paper found for this name and paper ID. Please check your information or contact the committee at ieir2026.org.', false);
+        return;
+      }
+      eligible = body;
+      var card = $('iw-paper-card');
+      card.innerHTML = '';
+      card.append(document.createTextNode('Accepted · Paper ID ' + body.paper_number + ' · ' + body.paper_title));
+      card.hidden = false;
+      $('iw-generate').disabled = false;
+      msg('Acceptance verified. You can now generate your invitation letter.', true);
+    } catch (e) {
+      msg(e.message, false);
+    } finally {
+      busy = false; this.textContent = 'Check Acceptance';
+    }
+  };
+
+  $('iw-generate').onclick = async function () {
+    if (busy || !eligible) return;
+    busy = true; this.disabled = true; this.textContent = 'Generating…';
+    msg('Generating your invitation letter, please wait…', true);
+    try {
+      var response = await post('/api/generate', {
+        conference_id: CONFIG.conferenceId,
+        name: $('iw-name').value.trim(),
+        paper_number: $('iw-paper').value.trim()
+      });
+      if (!response.ok) {
+        var err = await response.json();
+        throw new Error(err.error || 'Generation failed');
+      }
+      var blob = await response.blob();
+      if (!(blob.type || '').startsWith('application/pdf') && !await blob.slice(0, 5).text().then(function (t) { return t === '%PDF-'; })) {
+        throw new Error('Did not receive a valid PDF file.');
+      }
+      blobUrl = URL.createObjectURL(blob);
+      $('iw-preview').src = blobUrl;
+      $('iw-preview').hidden = false;
+      $('iw-empty').hidden = true;
+      var download = $('iw-download');
+      download.href = blobUrl;
+      download.setAttribute('download', 'IEIR2026_Invitation_' + eligible.paper_number + '.pdf');
+      download.hidden = false;
+      msg('Your invitation letter is ready. Click "Download PDF" to save it.', true);
+    } catch (e) {
+      msg(e.message, false);
+    } finally {
+      busy = false; this.disabled = false; this.textContent = 'Generate PDF';
+    }
+  };
+})();
+</script>
+</div>
+<!-- ======= Widget end ======= -->
+
+</body>
+</html>

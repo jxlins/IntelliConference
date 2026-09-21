@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IEIR 2026 邀请函管理 · 组织者</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#f3f6fa;color:#17283e;font:15px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  main{max-width:820px;margin:24px auto;padding:0 16px}
+  h1{font-size:22px;margin:0}
+  .sub{color:#5b6b7d;font-size:13px;margin:4px 0 0}
+  section{background:#fff;border:1px solid #dce4ec;border-radius:12px;padding:24px;margin-top:20px}
+  h2{font-size:17px;margin:0 0 6px}
+  .desc{font-size:13px;color:#5b6b7d;margin:0 0 14px}
+  .state{background:#f5f8fb;border:1px solid #dce8f0;border-radius:8px;padding:14px 16px;margin-bottom:16px;font-size:14px}
+  .state b{font-weight:600}
+  .state .num{color:#176b78;font-weight:700}
+  label{display:block;font-weight:600;font-size:14px;margin:10px 0 6px}
+  input[type=file]{width:100%;padding:9px;border:1px solid #b9c7d4;border-radius:8px;font:inherit;background:#fff}
+  input[type=password]{width:100%;padding:10px 12px;border:1px solid #b9c7d4;border-radius:8px;font:inherit}
+  button{border:0;border-radius:8px;background:#176b78;color:#fff;padding:11px 20px;font:inherit;font-weight:600;cursor:pointer;margin-top:14px}
+  button:hover{background:#12525d}
+  button[disabled]{opacity:.45;cursor:default}
+  button.danger{background:#8a4b3f}
+  button.danger:hover{background:#6e3b31}
+  .msg{margin-top:14px;padding:12px 14px;border-radius:8px;font-size:14px;white-space:pre-wrap}
+  .msg.ok{background:#e9f7ee;color:#1e6b3a;border:1px solid #bfe5cc}
+  .msg.err{background:#fff0ed;color:#9c3224;border:1px solid #f3cdc4}
+  .hint{font-size:12.5px;color:#6a7a8b;margin-top:6px}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>IEIR 2026 邀请函管理</h1>
+  <p class="sub">组织者专用：更换模板与名单均为「上传即覆盖」，作者端立即生效</p>
+
+  <section>
+    <h2>当前状态</h2>
+    <div id="state" class="state">正在读取…</div>
+  </section>
+
+  <section>
+    <h2>更换邀请函模板（覆盖现有模板）</h2>
+    <p class="desc">上传新的 .docx 或 .pdf 模板后点击按钮，<b>将直接替换当前模板</b>，论文与作者数据不受影响。</p>
+    <label>选择模板文件</label>
+    <input type="file" id="tpl-file" accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf">
+    <p class="hint">占位符写法：<code>{{姓名}}</code>、<code>{{文章标题}}</code>（必填）；兼容 <code>Dear {},</code> 与 <code>"{}"</code> 写法。可选：<code>{{会议名称}}</code>、<code>{{会议时间}}</code>、<code>{{会议地点}}</code>、<code>{{组织者}}</code>、<code>{{生成日期}}</code>。</p>
+    <button id="tpl-upload" disabled>上传并覆盖模板</button>
+    <div id="tpl-msg" class="msg" hidden></div>
+  </section>
+
+  <section>
+    <h2>重新导入作者名单（覆盖现有名单）</h2>
+    <p class="desc">上传新的 .xlsx 名单后点击按钮，<b>将删除当前全部论文与作者记录并替换为新名单</b>（名单中的论文默认全部视为已录用）。</p>
+    <label>选择名单文件</label>
+    <input type="file" id="xlsx-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <p class="hint">直接使用《接收论文作者名单》格式即可（作者名字、作者单位、论文ID、论文名字）。也可用含「录用状态」列的表（支持 已录用/待审核/未录用）。</p>
+    <button id="xlsx-upload" class="danger" disabled>导入并覆盖名单</button>
+    <div id="xlsx-msg" class="msg" hidden></div>
+  </section>
+
+  <section>
+    <h2>管理密钥（远程部署时填写）</h2>
+    <p class="desc">服务端设置了 INVITATION_ADMIN_API_KEY 时填写；本机部署留空即可。密钥只保存在当前浏览器会话。</p>
+    <label>X-Admin-Key</label>
+    <input type="password" id="admin-key" placeholder="留空表示无密钥">
+  </section>
+
+  <p class="hint">作者端页面：<a id="author-link" href="author.html" target="_blank" rel="noopener">author.html</a></p>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const API_BASE = window.location.pathname.startsWith('/invitation/') ? '/invitation' : '';
+  let conference = null, tplFile = null, xlsxFile = null, busy = false;
+
+  function msg(id, text, ok) {
+    const box = $(id);
+    box.textContent = text;
+    box.className = 'msg ' + (ok ? 'ok' : 'err');
+    box.hidden = !text;
+  }
+  async function refreshState() {
+    try {
+      const response = await fetch(API_BASE + '/api/stats?conference_id=1', {headers: headers(false)});
+      const body = await response.json();
+      if (!response.ok) throw Error(body.error || '会议不存在，请先运行 setup_ieir2026.py 初始化。');
+      conference = body;
+      $('state').innerHTML = '';
+      const lines = [
+        `会议：${conference.name}`,
+        conference.template_filename
+          ? `当前模板：<b>${conference.template_filename}</b>（${conference.template_type}）`
+          : '当前模板：<b style="color:#9c3224">未上传</b>',
+        `论文记录：<span class="num">${conference.paper_count}</span> 篇（已录用 <span class="num">${conference.accepted_count}</span>）· 作者记录：<span class="num">${conference.author_count}</span> 条`
+      ];
+      for (const line of lines) {
+        const p = document.createElement('div');
+        p.append(document.createTextNode(line.replace(/<[^>]+>/g, '')));
+        $('state').append(p);
+      }
+    } catch (e) {
+      $('state').textContent = '读取失败：' + e.message;
+    }
+  }
+  function headers(json = true) {
+    const h = json ? {'Content-Type': 'application/json'} : {};
+    if ($('admin-key').value) h['X-Admin-Key'] = $('admin-key').value;
+    return h;
+  }
+  function encodeFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = () => reject(Error('无法读取文件，请重新选择。'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  $('admin-key').value = sessionStorage.getItem('invitationAdminKey') || '';
+  $('admin-key').oninput = () => sessionStorage.setItem('invitationAdminKey', $('admin-key').value);
+  $('admin-key').onchange = refreshState;
+
+  $('tpl-file').onchange = () => {
+    tplFile = $('tpl-file').files[0] || null;
+    $('tpl-upload').disabled = !tplFile;
+    msg('tpl-msg', tplFile ? `已选择：${tplFile.name}（${(tplFile.size / 1024).toFixed(0)} KB）。点击按钮后将覆盖现有模板。` : '', true);
+  };
+  $('tpl-upload').onclick = async () => {
+    if (busy || !tplFile || !conference) return;
+    if (!/\.(docx|pdf)$/i.test(tplFile.name) || tplFile.size > 10 * 1024 * 1024) {
+      return msg('tpl-msg', '请上传不超过 10MB 的 .docx 或 .pdf 文件。', false);
+    }
+    busy = true; $('tpl-upload').disabled = true; $('tpl-upload').textContent = '正在上传并覆盖…';
+    try {
+      const base64 = await encodeFile(tplFile);
+      const response = await fetch(API_BASE + '/api/conferences', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({
+          id: conference.conference_id,
+          name: conference.name, event_date: conference.event_date,
+          location: conference.location, organizer: conference.organizer,
+          template_filename: tplFile.name, template_base64: base64
+        })
+      });
+      const body = await response.json();
+      if (!response.ok) throw Error(body.error || '上传失败');
+      msg('tpl-msg', `模板已覆盖为「${tplFile.name}」，作者端立即生效，无需重启服务。`, true);
+      $('tpl-file').value = ''; tplFile = null; $('tpl-upload').disabled = true;
+      refreshState();
+    } catch (e) {
+      msg('tpl-msg', '覆盖失败：' + e.message, false);
+    } finally {
+      busy = false; $('tpl-upload').disabled = !tplFile; $('tpl-upload').textContent = '上传并覆盖模板';
+    }
+  };
+
+  $('xlsx-file').onchange = () => {
+    xlsxFile = $('xlsx-file').files[0] || null;
+    $('xlsx-upload').disabled = !xlsxFile;
+    msg('xlsx-msg', xlsxFile ? `已选择：${xlsxFile.name}（${(xlsxFile.size / 1024).toFixed(0)} KB）。点击按钮后将覆盖现有名单。` : '', true);
+  };
+  $('xlsx-upload').onclick = async () => {
+    if (busy || !xlsxFile || !conference) return;
+    if (!xlsxFile.name.toLowerCase().endsWith('.xlsx') || xlsxFile.size > 10 * 1024 * 1024) {
+      return msg('xlsx-msg', '请上传不超过 10MB 的 .xlsx 文件。', false);
+    }
+    if (!confirm('确定要覆盖现有名单吗？当前全部论文与作者记录将被删除并替换为新名单。')) return;
+    busy = true; $('xlsx-upload').disabled = true; $('xlsx-upload').textContent = '正在导入并覆盖…';
+    try {
+      const base64 = await encodeFile(xlsxFile);
+      const response = await fetch(API_BASE + '/api/import-excel', {
+        method: 'POST', headers: headers(),
+        body: JSON.stringify({
+          conference_id: conference.conference_id,
+          filename: xlsxFile.name, excel_base64: base64,
+          replace_existing: true
+        })
+      });
+      const body = await response.json();
+      if (!response.ok) throw Error(body.error || '导入失败');
+      msg('xlsx-msg', `名单已覆盖：导入 ${body.paper_count} 篇论文、${body.author_count} 条作者记录，作者端立即生效。`, true);
+      $('xlsx-file').value = ''; xlsxFile = null; $('xlsx-upload').disabled = true;
+      refreshState();
+    } catch (e) {
+      msg('xlsx-msg', '覆盖失败：' + e.message, false);
+    } finally {
+      busy = false; $('xlsx-upload').disabled = !xlsxFile; $('xlsx-upload').textContent = '导入并覆盖名单';
+    }
+  };
+
+  refreshState();
+</script>
+</body>
+</html>

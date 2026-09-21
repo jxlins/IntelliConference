@@ -8,6 +8,7 @@ import ConferenceCommitteeInitView from '../views/ConferenceCommitteeInitView.vu
 import ConferenceMailAccountView from '../views/ConferenceMailAccountView.vue'
 import ConferenceSetupWizardView from '../views/ConferenceSetupWizardView.vue'
 import ConferenceUserManagementView from '../views/ConferenceUserManagementView.vue'
+import InvitationLetterView from '../views/InvitationLetterView.vue'
 import CommitteeInviteView from '../views/CommitteeInviteView.vue'
 import MailWorkflowView from '../views/MailWorkflowView.vue'
 import { getConferenceId, safeRedirectTarget } from './navigation'
@@ -92,6 +93,12 @@ const router = createRouter({
       name: 'ElectronicSeal',
       component: () => import('../views/ElectronicSealView.vue'),
       meta: { requiresAuth: true, conferenceNav: true }
+    },
+    {
+      path: '/invitation-letter',
+      name: 'InvitationLetter',
+      component: InvitationLetterView,
+      meta: conferenceScoped
     },
     {
       path: '/:pathMatch(.*)*',
