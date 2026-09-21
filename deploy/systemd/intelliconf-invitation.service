@@ -8,9 +8,9 @@ User=intelliconf
 Group=intelliconf
 WorkingDirectory=/opt/intelliconf/current/services/ieir-invitation
 EnvironmentFile=/opt/intelliconf/shared/invitation.env
-Environment=HOME=/opt/intelliconf/shared/data/invitation-home
+Environment=HOME=/opt/intelliconf/shared/data/invitation/home
 Environment=PYTHONUNBUFFERED=1
-ExecStart=/opt/intelliconf/shared/ieir-invitation-venv/bin/python app.py --host 127.0.0.1 --port 18766 --db /opt/intelliconf/shared/data/invitation.sqlite3
+ExecStart=/opt/intelliconf/shared/ieir-invitation-venv/bin/python app.py --host 127.0.0.1 --port 18766 --db /opt/intelliconf/shared/data/invitation/invitation.sqlite3
 Restart=always
 RestartSec=5
 TimeoutStopSec=30
@@ -18,7 +18,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectHome=true
 ProtectSystem=strict
-ReadWritePaths=/opt/intelliconf/shared/data
+ReadWritePaths=/opt/intelliconf/shared/data/invitation
 MemoryMax=420M
 
 [Install]

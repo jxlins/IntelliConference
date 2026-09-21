@@ -8,7 +8,7 @@ only embeds the author page at `/invitation-letter`.
 
 - `assets/invitation_template.docx`: current IEIR 2026 template.
 - `assets/accepted_authors.xlsx`: 78 accepted papers and 210 author rows.
-- Runtime database: `invitation.sqlite3` (generated, never committed).
+- Runtime database: `/opt/intelliconf/shared/data/invitation/invitation.sqlite3` (generated, never committed).
 
 ## Local verification
 
