@@ -83,7 +83,8 @@ been produced, register it privately:
 
 ```text
 python certificates_admin.py --db <runtime-db> --dir <private-certificates-dir> register \
-  --author <author-name> --paper-id <paper-id> --pdf <certificate.pdf> --confirm-attendance
+  --author <author-name> --paper-id <paper-id> --pdf <certificate.pdf> \
+  --confirm-attendance --evidence <attendance-record-reference>
 python certificates_admin.py --db <runtime-db> --dir <private-certificates-dir> status
 ```
 
@@ -93,6 +94,25 @@ a five-minute token. First redemption atomically consumes the token and marks
 the certificate `Downloaded`; subsequent attempts cannot retrieve it. A
 partially interrupted transfer is still counted as the first redemption, so
 operators must handle any exceptional reissue manually after checking logs.
+
+For a confirmed attendee batch, provide a reviewed CSV/XLSX with columns
+`Author Name`, `Paper ID`, and `Attendance Confirmed` (`Yes`/`No`). A PDF or
+DOCX certificate template must contain author-name and paper-title fields;
+the PDF template may additionally contain a `paperid` field. First dry-run,
+then generate and register in one batch as the `intelliconf` user:
+
+```text
+python generate_certificates.py --db <runtime-db> --attendance <attendance.xlsx> \
+  --template <certificate-template.pdf> --dir <private-certificates-dir> \
+  --evidence-ref <attendance-register-id>
+python generate_certificates.py --db <runtime-db> --attendance <attendance.xlsx> \
+  --template <certificate-template.pdf> --dir <private-certificates-dir> \
+  --evidence-ref <attendance-register-id> --apply --confirm-release
+```
+
+Only rows explicitly marked attended are generated. The database retains the
+confirmation time and evidence reference; a previously downloaded certificate
+cannot be silently regenerated or reset by a later batch.
 
 ## Production topology
 

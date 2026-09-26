@@ -431,9 +431,9 @@ class Handler(BaseHTTPRequestHandler):
                         self.client_ip(), self.browser_id(), 'certificate')
                     if not paper:
                         return self.reply(403, {'error': access.MISMATCH})
-                    certificate = db.execute('SELECT eligible,pdf_path,downloaded_at FROM certificates WHERE author_id=?',
+                    certificate = db.execute('SELECT eligible,pdf_path,downloaded_at,confirmed_at FROM certificates WHERE author_id=?',
                                              (paper['author_id'],)).fetchone()
-                    if not certificate or not certificate['eligible'] or not certificate['pdf_path']:
+                    if not certificate or not certificate['eligible'] or not certificate['pdf_path'] or not certificate['confirmed_at']:
                         return self.reply(200, {'status': 'Not Eligible'})
                     if certificate['downloaded_at']:
                         return self.reply(200, {'status': 'Downloaded'})
@@ -474,12 +474,12 @@ class Handler(BaseHTTPRequestHandler):
         db.execute('BEGIN IMMEDIATE')
         try:
             row = db.execute('''
-              SELECT t.digest,t.author_id,c.pdf_path,c.downloaded_at,c.eligible
+              SELECT t.digest,t.author_id,c.pdf_path,c.downloaded_at,c.eligible,c.confirmed_at
               FROM access_tokens t JOIN certificates c ON c.author_id=t.author_id
               WHERE t.digest=? AND t.purpose='certificate' AND t.expires_at>?
                     AND t.used_at IS NULL
             ''', (access.token_digest(token), now)).fetchone()
-            if not row or row['downloaded_at'] or not row['eligible']:
+            if not row or row['downloaded_at'] or not row['eligible'] or not row['confirmed_at']:
                 db.rollback()
                 return self.reply(403, {'error': access.MISMATCH})
             pdf = private_file(self.server.certificates_dir, row['pdf_path'], '.pdf')

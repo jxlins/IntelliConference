@@ -244,8 +244,9 @@ def _form_placements(reader, values):
     return placements
 
 
-def fill_pdf_template(data, values):
-    values = {**values, '文章编号': ''}
+def fill_pdf_template(data, values, blank_paper_number=True):
+    if blank_paper_number:
+        values = {**values, '文章编号': ''}
     info = validate_pdf_template(data)
     reader = _reader(data)
     writer = PdfWriter()

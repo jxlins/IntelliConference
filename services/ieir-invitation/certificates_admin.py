@@ -7,6 +7,7 @@ service's private data directory under an unpredictable filename.
 import argparse
 import secrets
 import shutil
+import time
 from pathlib import Path
 
 import access_control as access
@@ -25,9 +26,11 @@ def find_author(db, conference_id, name, paper_number):
     return matching[0]
 
 
-def register(db, root, conference_id, name, paper_number, pdf, confirmed):
+def register(db, root, conference_id, name, paper_number, pdf, confirmed, evidence):
     if not confirmed:
         raise ValueError('必须明确确认实际参会后才能登记证明。')
+    if not evidence or not evidence.strip():
+        raise ValueError('必须记录参会确认依据。')
     source = Path(pdf)
     if not source.is_file() or source.suffix.lower() != '.pdf':
         raise ValueError('请指定存在的 PDF 文件。')
@@ -46,10 +49,11 @@ def register(db, root, conference_id, name, paper_number, pdf, confirmed):
     destination.chmod(0o600)
     try:
         db.execute('''
-          INSERT INTO certificates(author_id,eligible,pdf_path,downloaded_at)
-          VALUES (?,1,?,NULL)
-          ON CONFLICT(author_id) DO UPDATE SET eligible=1,pdf_path=excluded.pdf_path
-        ''', (author['id'], destination.name))
+          INSERT INTO certificates(author_id,eligible,pdf_path,downloaded_at,confirmed_at,confirmation_source)
+          VALUES (?,1,?,NULL,?,?)
+          ON CONFLICT(author_id) DO UPDATE SET eligible=1,pdf_path=excluded.pdf_path,
+            confirmed_at=excluded.confirmed_at,confirmation_source=excluded.confirmation_source
+        ''', (author['id'], destination.name, int(time.time()), evidence.strip()[:500]))
         db.commit()
     except Exception:
         destination.unlink(missing_ok=True)
@@ -80,13 +84,14 @@ def main():
     issue.add_argument('--paper-id', required=True)
     issue.add_argument('--pdf', type=Path, required=True)
     issue.add_argument('--confirm-attendance', action='store_true')
+    issue.add_argument('--evidence', required=True, help='attendance register reference or approval record')
     commands.add_parser('status')
     args = parser.parse_args()
     initialize(args.db)
     with connect(args.db) as db:
         if args.command == 'register':
             print(register(db, args.dir, args.conference_id, args.author, args.paper_id,
-                           args.pdf, args.confirm_attendance))
+                           args.pdf, args.confirm_attendance, args.evidence))
         else:
             for row in list_status(db, args.conference_id):
                 print(f"{row['paper_id']}\t{row['name']}\t{row['status']}\t{row['downloaded_at'] or ''}")

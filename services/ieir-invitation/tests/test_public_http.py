@@ -27,7 +27,9 @@ class PublicHttpTest(unittest.TestCase):
         self.invitations.mkdir()
         (self.invitations / 'author.pdf').write_bytes(b'%PDF-1.4 matched invitation')
         with app.connect(self.db_path) as db:
-            db.execute("INSERT INTO certificates(author_id,eligible,pdf_path) VALUES (1,1,'private.pdf')")
+            db.execute("INSERT INTO certificates(author_id,eligible,pdf_path,confirmed_at,confirmation_source) "
+                       "VALUES (1,1,'private.pdf',1000,'test-register')")
+            db.execute("INSERT INTO certificates(author_id,eligible,pdf_path) VALUES (2,1,'private.pdf')")
             db.execute("INSERT INTO invitation_files(author_id,pdf_path) VALUES (1,'author.pdf')")
             db.commit()
         self.proceedings = root / 'proceedings'
@@ -84,6 +86,12 @@ class PublicHttpTest(unittest.TestCase):
             self.assertEqual(json.load(response)['status'], 'Downloaded')
         with app.connect(self.db_path) as db:
             self.assertIsNotNone(db.execute('SELECT downloaded_at FROM certificates WHERE author_id=1').fetchone()[0])
+
+    def test_certificate_requires_recorded_attendance_confirmation(self):
+        with self.post('/api/certificate/verify', {
+            'conference_id': 1, 'name': '张三', 'paper_number': 'AI-002'
+        }) as response:
+            self.assertEqual(json.load(response)['status'], 'Not Eligible')
 
     def test_proceedings_gate_and_private_download(self):
         with self.assertRaises(HTTPError) as error:

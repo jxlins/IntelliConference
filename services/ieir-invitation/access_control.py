@@ -47,11 +47,17 @@ def create_tables(db):
       CREATE TABLE IF NOT EXISTS certificates (
         author_id INTEGER PRIMARY KEY REFERENCES authors(id) ON DELETE CASCADE,
         eligible INTEGER NOT NULL DEFAULT 0, pdf_path TEXT,
-        downloaded_at INTEGER);
+        downloaded_at INTEGER, confirmed_at INTEGER,
+        confirmation_source TEXT);
       CREATE TABLE IF NOT EXISTS invitation_files (
         author_id INTEGER PRIMARY KEY REFERENCES authors(id) ON DELETE CASCADE,
         pdf_path TEXT NOT NULL);
     ''')
+    columns = {row['name'] for row in db.execute('PRAGMA table_info(certificates)')}
+    if 'confirmed_at' not in columns:
+        db.execute('ALTER TABLE certificates ADD COLUMN confirmed_at INTEGER')
+    if 'confirmation_source' not in columns:
+        db.execute('ALTER TABLE certificates ADD COLUMN confirmation_source TEXT')
 
 
 def _subjects(ip, browser_id):

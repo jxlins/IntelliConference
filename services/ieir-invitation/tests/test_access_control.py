@@ -1,6 +1,8 @@
 import sys
 import tempfile
 import unittest
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,6 +79,19 @@ class AccessControlTest(unittest.TestCase):
         self.assertEqual(app.private_file(root, 'good.pdf', '.pdf'), b'%PDF-test')
         with self.assertRaises(ValueError):
             app.private_file(root, '../outside.pdf', '.pdf')
+
+    def test_existing_certificate_table_adds_confirmation_columns(self):
+        old_db = Path(self.temp.name) / 'old.sqlite3'
+        with closing(sqlite3.connect(old_db)) as db:
+            db.execute('''CREATE TABLE certificates (
+                author_id INTEGER PRIMARY KEY, eligible INTEGER NOT NULL DEFAULT 0,
+                pdf_path TEXT, downloaded_at INTEGER)''')
+            db.commit()
+        app.initialize(old_db)
+        with app.connect(old_db) as db:
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(certificates)')}
+        self.assertIn('confirmed_at', columns)
+        self.assertIn('confirmation_source', columns)
 
 
 if __name__ == '__main__':
