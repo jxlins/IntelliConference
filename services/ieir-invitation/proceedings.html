@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>IEIR 2026 — Conference Proceedings</title>
+  <style>
+    body{margin:0;background:#f3f6fa;color:#17283e;font:15px/1.6 system-ui,sans-serif}
+    main{max-width:780px;margin:28px auto;background:#fff;border:1px solid #dce4ec;border-radius:14px;padding:28px;box-sizing:border-box}
+    h1{margin:0 0 4px;font-size:24px}p{color:#5b6b7d}label{display:block;margin:18px 0 6px;font-weight:600}
+    input{width:100%;box-sizing:border-box;border:1px solid #b9c7d4;border-radius:8px;padding:11px;font:inherit}
+    button{border:0;border-radius:8px;background:#176b78;color:#fff;padding:10px 18px;font:inherit;cursor:pointer;margin:10px 9px 0 0}
+    button:disabled{opacity:.5;cursor:default}.paper{border-top:1px solid #e2e8f0;padding:12px 0}
+    .paper button{background:#eaf0f5;color:#244d62}.hint{font-size:13px}#message{min-height:24px}
+    [hidden]{display:none!important}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Conference Proceedings</h1>
+  <p>IEIR 2026 · Access is available to participants with the conference password.</p>
+  <section id="gate">
+    <label for="password">Access password</label>
+    <input id="password" type="password" autocomplete="off" maxlength="200">
+    <button id="unlock">Open proceedings</button>
+  </section>
+  <section id="downloads" hidden>
+    <button data-kind="full">Download Full Proceedings</button>
+    <button data-kind="zip">Download Individual Papers / ZIP</button>
+    <h2>Browse Individual Papers</h2>
+    <label for="search">Search by paper title, author, or Paper ID</label>
+    <input id="search" type="search" autocomplete="off">
+    <div id="papers"></div>
+  </section>
+  <p id="message" role="status"></p>
+</main>
+<script>
+(() => {
+  const api = location.pathname.startsWith('/invitation/') ? '/invitation/api/proceedings/' : '/api/proceedings/';
+  let token = '', papers = [];
+  const $ = id => document.getElementById(id);
+  function message(text) { $('message').textContent = text; }
+  async function request(path, data) {
+    const response = await fetch(api + path, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+    });
+    if (!response.ok) {
+      let error = 'Request failed';
+      try { error = (await response.json()).error || error; } catch {}
+      throw new Error(error);
+    }
+    return response;
+  }
+  function render() {
+    const q = $('search').value.trim().toLocaleLowerCase();
+    const root = $('papers'); root.replaceChildren();
+    for (const paper of papers.filter(p => `${p.id} ${p.title} ${p.authors}`.toLocaleLowerCase().includes(q))) {
+      const item = document.createElement('div'); item.className = 'paper';
+      const title = document.createElement('strong'); title.textContent = `${paper.id} · ${paper.title}`;
+      const authors = document.createElement('div'); authors.textContent = paper.authors;
+      const button = document.createElement('button'); button.textContent = 'Download PDF';
+      button.onclick = () => download('paper', paper.id);
+      item.append(title, authors, button); root.append(item);
+    }
+  }
+  async function download(kind, paperId) {
+    try {
+      message('Preparing download…');
+      const response = await request('download', {token, kind, paper_id:paperId});
+      const blob = await response.blob();
+      const filename = kind === 'full' ? 'IEIR2026_Proceedings.pdf' :
+        kind === 'zip' ? 'IEIR2026_Individual_Papers.zip' : `IEIR2026_Paper_${paperId}.pdf`;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a'); link.href = url; link.download = filename; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      message('Download started.');
+    } catch (error) { message(error.message); }
+  }
+  $('unlock').onclick = async () => {
+    $('unlock').disabled = true;
+    try {
+      const response = await request('unlock', {password:$('password').value});
+      token = (await response.json()).token;
+      const catalog = await request('catalog', {token});
+      papers = (await catalog.json()).papers;
+      $('password').value = '';
+      $('gate').hidden = true; $('downloads').hidden = false;
+      render(); message('Access granted.');
+    } catch (error) { message(error.message); }
+    finally { $('unlock').disabled = false; }
+  };
+  $('search').oninput = render;
+  document.querySelectorAll('[data-kind]').forEach(button => {
+    button.onclick = () => download(button.dataset.kind);
+  });
+})();
+</script>
+</body>
+</html>

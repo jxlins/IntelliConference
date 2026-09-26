@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>IEIR 2026 — Certificate Download</title>
+  <style>
+    body{margin:0;background:#f3f6fa;color:#17283e;font:15px/1.6 system-ui,sans-serif}
+    main{max-width:700px;margin:28px auto;background:#fff;border:1px solid #dce4ec;border-radius:14px;padding:28px;box-sizing:border-box}
+    h1{margin:0 0 4px;font-size:24px}p{color:#5b6b7d}label{display:block;margin:18px 0 6px;font-weight:600}
+    input{width:100%;box-sizing:border-box;border:1px solid #b9c7d4;border-radius:8px;padding:11px;font:inherit}
+    button{border:0;border-radius:8px;background:#176b78;color:#fff;padding:10px 18px;font:inherit;cursor:pointer;margin-top:18px}
+    button:disabled{opacity:.5;cursor:default}[hidden]{display:none!important}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Certificate of Attendance / Participation</h1>
+  <p>IEIR 2026 · Certificates are available after attendance is confirmed by the organizing committee. Each certificate can be downloaded once.</p>
+  <label for="name">Author Name</label>
+  <input id="name" maxlength="100" autocomplete="name">
+  <label for="paper">Paper ID</label>
+  <input id="paper" maxlength="100" autocomplete="off">
+  <button id="verify">Verify information</button>
+  <button id="download" hidden>Download certificate PDF</button>
+  <p id="message" role="status"></p>
+</main>
+<script>
+(() => {
+  const api = location.pathname.startsWith('/invitation/') ? '/invitation/api/certificate/' : '/api/certificate/';
+  const $ = id => document.getElementById(id);
+  let token = '';
+  function message(text) { $('message').textContent = text; }
+  async function request(path, data) {
+    const response = await fetch(api + path, {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(data)
+    });
+    if (!response.ok) {
+      let error = 'Request failed';
+      try { error = (await response.json()).error || error; } catch {}
+      throw new Error(error);
+    }
+    return response;
+  }
+  $('verify').onclick = async () => {
+    token = ''; $('download').hidden = true;
+    $('verify').disabled = true;
+    try {
+      const response = await request('verify', {
+        conference_id:1, name:$('name').value, paper_number:$('paper').value
+      });
+      const result = await response.json();
+      if (result.status === 'Downloaded') message('Certificate Download Status: Downloaded.');
+      else if (result.status === 'Not Downloaded') {
+        token = result.token; $('download').hidden = false;
+        message('Certificate Download Status: Not Downloaded. The link is valid for five minutes.');
+      } else message('Attendance has not yet been confirmed for certificate release.');
+    } catch (error) { message(error.message); }
+    finally { $('verify').disabled = false; }
+  };
+  $('download').onclick = async () => {
+    if (!token) return;
+    $('download').disabled = true;
+    try {
+      const response = await request('download', {token});
+      const blob = await response.blob();
+      if (!blob.type.includes('pdf')) throw new Error('Certificate PDF was not returned.');
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a'); link.href = url; link.download = 'IEIR2026_Certificate.pdf'; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      token = ''; $('download').hidden = true;
+      message('Certificate Download Status: Downloaded.');
+    } catch (error) { message(error.message); }
+    finally { $('download').disabled = false; }
+  };
+  $('name').oninput = $('paper').oninput = () => { token = ''; $('download').hidden = true; };
+})();
+</script>
+</body>
+</html>

@@ -53,7 +53,7 @@
 
 <label for="iw-name">Full Name</label>
 <input id="iw-name" maxlength="100" autocomplete="name" placeholder="e.g. Fang Liu">
-<p class="iw-hint">Please enter your full name exactly as it appears in the acceptance list.</p>
+<p class="iw-hint">Capitalization and extra spaces are ignored.</p>
 
 <label for="iw-paper">Paper ID</label>
 <input id="iw-paper" maxlength="100" autocomplete="off" placeholder="e.g. 1">
@@ -125,7 +125,7 @@
       var body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Request failed');
       if (!body.eligible) {
-        msg('No accepted paper found for this name and paper ID. Please check your information or contact the committee at ieir2026.org.', false);
+        msg('信息不匹配', false);
         return;
       }
       eligible = body;

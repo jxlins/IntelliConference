@@ -12,6 +12,8 @@ export type ConferenceRouteName =
   | 'AuthorDiscovery'
   | 'ElectronicSeal'
   | 'InvitationLetter'
+  | 'Proceedings'
+  | 'CertificateDownload'
 
 function firstQueryValue(value: unknown) {
   return Array.isArray(value) ? value[0] : value

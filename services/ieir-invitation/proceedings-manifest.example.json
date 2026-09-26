@@ -1,0 +1,12 @@
+{
+  "full_pdf": "private-full-proceedings.pdf",
+  "papers_zip": "private-individual-papers.zip",
+  "papers": [
+    {
+      "id": "001",
+      "title": "Example Paper Title",
+      "authors": "Example Author; Second Author",
+      "file": "papers/private-paper-001.pdf"
+    }
+  ]
+}

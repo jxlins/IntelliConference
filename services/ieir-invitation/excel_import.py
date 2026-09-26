@@ -120,6 +120,16 @@ def import_excel(db, conference_id, data, replace_existing=True):
         if not records:
             raise ValueError('Excel中没有可导入的数据。')
         if replace_existing:
+            # Replacing author IDs after certificate release would erase the
+            # one-time download ledger and could allow another download.
+            for table in ('certificates', 'invitation_files'):
+                exists = db.execute('SELECT 1 FROM sqlite_master WHERE type=? AND name=?',
+                                    ('table', table)).fetchone()
+                if exists and db.execute(f'''
+                    SELECT 1 FROM {table} c JOIN authors a ON a.id=c.author_id
+                    JOIN papers p ON p.id=a.paper_id WHERE p.conference_id=? LIMIT 1
+                ''', (conference_id,)).fetchone():
+                    raise ValueError('已有邀请函或参会证明关联文件，禁止覆盖作者名单；请先执行数据迁移。')
             db.execute('DELETE FROM authors WHERE paper_id IN (SELECT id FROM papers WHERE conference_id=?)',
                        (conference_id,))
             db.execute('DELETE FROM papers WHERE conference_id=?', (conference_id,))

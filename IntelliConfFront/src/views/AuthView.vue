@@ -193,10 +193,15 @@ onMounted(loadInviteTokenInfo)
     <section class="brand-panel">
       <p class="eyebrow">IntelliConf</p>
       <h1>Conference workflow, with the sharp edges sanded down.</h1>
-      <p>
+      <p class="brand-description">
         Create conferences, manage stages and tasks, invite committee members,
         and keep the whole process visible from setup to wrap-up.
       </p>
+      <nav class="public-services" aria-label="IEIR 2026 author services">
+        <RouterLink to="/invitation-letter-download">Invitation Letter</RouterLink>
+        <RouterLink to="/certificate-download">Certificate</RouterLink>
+        <RouterLink to="/proceedings">Conference Proceedings</RouterLink>
+      </nav>
       <div v-if="inviteTokenInfo" class="invite-card">
         <strong>{{ inviteTokenInfo.conferenceName }}</strong>
         <span>{{ inviteTokenInfo.roleName }} · {{ inviteTokenInfo.committeeName }}</span>
@@ -275,11 +280,28 @@ onMounted(loadInviteTokenInfo)
   color: #0f172a;
 }
 
-.brand-panel p:last-child {
+.brand-description {
   margin: 18px 0 0;
   color: #475569;
   font-size: 17px;
   line-height: 1.8;
+}
+
+.public-services {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.public-services a {
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #fff;
+  color: #1d4ed8;
+  text-decoration: none;
+  font-weight: 600;
 }
 
 .invite-card {

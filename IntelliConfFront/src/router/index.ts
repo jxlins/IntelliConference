@@ -101,6 +101,21 @@ const router = createRouter({
       meta: conferenceScoped
     },
     {
+      path: '/invitation-letter-download',
+      name: 'InvitationLetterDownload',
+      component: InvitationLetterView,
+    },
+    {
+      path: '/certificate-download',
+      name: 'CertificateDownload',
+      component: () => import('../views/CertificateDownloadView.vue'),
+    },
+    {
+      path: '/proceedings',
+      name: 'Proceedings',
+      component: () => import('../views/ProceedingsView.vue'),
+    },
+    {
       path: '/:pathMatch(.*)*',
       redirect: () => localStorage.getItem('token') ? { name: 'Portal' } : { name: 'Auth' },
     },

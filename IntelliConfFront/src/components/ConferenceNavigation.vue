@@ -64,10 +64,14 @@ const navigationGroups: NavigationGroup[] = [
     items: [{ name: 'ElectronicSeal', label: '电子印章' }],
   },
   {
-    label: '邀请函',
+    label: '作者服务',
     icon: Tickets,
     defaultName: 'InvitationLetter',
-    items: [{ name: 'InvitationLetter', label: '作者邀请函' }],
+    items: [
+      { name: 'InvitationLetter', label: '作者邀请函' },
+      { name: 'CertificateDownload', label: '参会证明' },
+      { name: 'Proceedings', label: '会议论文集' },
+    ],
   },
 ]
 

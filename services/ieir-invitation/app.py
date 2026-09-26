@@ -5,6 +5,8 @@ import binascii
 import hmac
 import json
 import os
+import re
+import secrets
 import socket
 import sqlite3
 import threading
@@ -14,6 +16,8 @@ from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, quote
+
+import access_control as access
 
 from word_template import MAX_UPLOAD, DOCX_TYPE, prepare_docx, fill_docx
 from pdf_template import validate_pdf_template, fill_pdf_template
@@ -77,6 +81,7 @@ def initialize(path, demo=False):
         if demo:
             db.execute("UPDATE papers SET decision_status='ACCEPTED' WHERE conference_id=1 AND number IN ('AI-001','AI-002')")
             db.execute("UPDATE papers SET decision_status='REJECTED' WHERE conference_id=1 AND number='AI-003'")
+        access.create_tables(db)
 
 
 def list_conferences(db):
@@ -153,30 +158,32 @@ def save_conference(db, data):
 
 
 def eligibility(db, conference_id, name, paper_number):
-    name = name.strip()
+    name = access.normalize_name(name)
     if not name or len(name) > 100:
         raise ValueError('请输入有效姓名（最多100字）。')
-    paper_number = paper_number.strip()
+    paper_number = access.normalize_paper(paper_number)
     if not paper_number or len(paper_number) > 100 or any(ord(char) < 32 for char in paper_number):
         raise ValueError('请输入有效论文编号（最多100字）。')
-    row = db.execute('''
+    rows = db.execute('''
       SELECT a.name, a.affiliation, p.number, p.title, p.decision_status
       FROM authors a JOIN papers p ON a.paper_id=p.id
-      WHERE p.conference_id=? AND a.name=? AND UPPER(TRIM(p.number))=UPPER(?)
-      ORDER BY a.id LIMIT 1
-    ''', (conference_id, name, paper_number)).fetchone()
-    if not row or row['decision_status'] != 'ACCEPTED':
+      WHERE p.conference_id=? AND LOWER(TRIM(p.number))=?
+      ORDER BY a.id
+    ''', (conference_id, paper_number)).fetchall()
+    row = next((row for row in rows if access.normalize_name(row['name']) == name
+                and row['decision_status'] == 'ACCEPTED'), None)
+    if not row:
         return None
     return dict(row)
 
 
-def prepare_invitation(db, conference_id, name, paper_number):
+def prepare_invitation(db, conference_id, name, paper_number, selected=None):
     conference = db.execute('SELECT * FROM conferences WHERE id=?', (conference_id,)).fetchone()
     if not conference:
         raise ValueError('会议不存在。')
-    selected = eligibility(db, conference_id, name, paper_number)
+    selected = selected or eligibility(db, conference_id, name, paper_number)
     if not selected:
-        raise ValueError('未找到与姓名、论文编号匹配的已录用论文，请核对信息或联系组委会。')
+        raise ValueError(access.MISMATCH)
     template = db.execute('SELECT document,template_type FROM word_templates WHERE conference_id=?', (conference_id,)).fetchone()
     if not template:
         raise ValueError('组织者尚未上传 Word 或 PDF 模板，请先上传并保存。')
@@ -205,7 +212,11 @@ class LocalServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    PUBLIC_POST_PATHS = {'/api/eligibility', '/api/generate'}
+    PUBLIC_POST_PATHS = {
+        '/api/eligibility', '/api/generate', '/api/certificate/verify',
+        '/api/certificate/download', '/api/proceedings/unlock',
+        '/api/proceedings/catalog', '/api/proceedings/download',
+    }
     ADMIN_POST_PATHS = {'/api/conferences', '/api/import-excel'}
     ADMIN_GET_PATHS = {'/api/stats', '/api/conferences'}
 
@@ -225,8 +236,7 @@ class Handler(BaseHTTPRequestHandler):
         return not expected or (header and hmac.compare_digest(header.strip(), expected))
 
     def rate_allowed(self):
-        forwarded = self.headers.get('X-Forwarded-For', '').split(',', 1)[0].strip()
-        client = forwarded or self.client_address[0]
+        client = self.client_ip()
         key = f'{client}:{urlparse(self.path).path}'
         now = time.monotonic()
         with self.server.rate_lock:
@@ -236,6 +246,22 @@ class Handler(BaseHTTPRequestHandler):
             count += 1
             self.server.rate_windows[key] = (started, count)
             return count <= self.server.rate_limit
+
+    def client_ip(self):
+        peer = self.client_address[0]
+        if peer in ('127.0.0.1', '::1'):
+            forwarded = self.headers.get('X-Forwarded-For', '').split(',', 1)[0].strip()
+            if forwarded:
+                return forwarded[:64]
+        return peer
+
+    def browser_id(self):
+        cookie = self.headers.get('Cookie', '')
+        match = re.search(r'(?:^|;\s*)ieir_browser=([0-9a-f]{32})(?:;|$)', cookie)
+        if match:
+            return match.group(1)
+        self.new_browser_id = secrets.token_hex(16)
+        return self.new_browser_id
 
     def authorize_get(self, path):
         if path in self.ADMIN_GET_PATHS and not self.key_allowed(
@@ -270,6 +296,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Robots-Tag', 'noindex, nofollow')
+        if getattr(self, 'new_browser_id', None):
+            cookie = f'ieir_browser={self.new_browser_id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000'
+            if self.headers.get('X-Forwarded-Proto') == 'https':
+                cookie += '; Secure'
+            self.send_header('Set-Cookie', cookie)
         origin = self.headers.get('Origin')
         if origin and self.public_path() and self.origin_allowed(True):
             self.send_header('Access-Control-Allow-Origin', origin)
@@ -278,6 +310,19 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(filename))
         self.end_headers()
         self.wfile.write(data)
+
+    def reply_file(self, path, content_type, filename):
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(path.stat().st_size))
+        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + quote(filename))
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Robots-Tag', 'noindex, nofollow')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        with path.open('rb') as source:
+            while chunk := source.read(1024 * 1024):
+                self.wfile.write(chunk)
 
     def do_OPTIONS(self):
         if not self.public_path() or not self.origin_allowed(True):
@@ -302,6 +347,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, (ROOT / 'author.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
                 if url.path == '/admin.html':
                     return self.reply(200, (ROOT / 'admin.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+                if url.path == '/certificate.html':
+                    return self.reply(200, (ROOT / 'certificate.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
+                if url.path == '/proceedings.html':
+                    return self.reply(200, (ROOT / 'proceedings.html').read_text(encoding='utf-8'), 'text/html; charset=utf-8')
                 if url.path == '/api/stats':
                     conference_id = int(url.query.split('=', 1)[1]) if '=' in url.query else 1
                     stats = conference_stats(db, conference_id)
@@ -356,23 +405,142 @@ class Handler(BaseHTTPRequestHandler):
                     db.commit()
                     return self.reply(200, result)
                 if path == '/api/eligibility':
-                    paper = eligibility(db, int(data['conference_id']), data['name'], data['paper_number'])
+                    paper, outcome = access.verify_author(
+                        db, int(data['conference_id']), data.get('name'), data.get('paper_number'),
+                        self.client_ip(), self.browser_id(), 'invitation')
                     if not paper:
-                        return self.reply(200, {'eligible': False})
+                        return self.reply(200, {'eligible': False, 'error': access.MISMATCH})
                     return self.reply(200, {'eligible': True, 'paper_number': paper['number'], 'paper_title': paper['title']})
                 if path == '/api/generate':
+                    paper, outcome = access.verify_author(
+                        db, int(data['conference_id']), data.get('name'), data.get('paper_number'),
+                        self.client_ip(), self.browser_id(), 'invitation')
+                    if not paper:
+                        return self.reply(403, {'error': access.MISMATCH})
+                    registered = db.execute('SELECT pdf_path FROM invitation_files WHERE author_id=?',
+                                            (paper['author_id'],)).fetchone()
+                    if registered:
+                        private_pdf = private_path(self.server.invitations_dir, registered['pdf_path'], '.pdf')
+                        return self.reply_file(private_pdf, 'application/pdf',
+                                               f'IEIR2026_Invitation_{paper["number"]}.pdf')
                     template_type, document, paper_number = prepare_invitation(
-                        db, int(data['conference_id']), data['name'], data['paper_number'])
+                        db, int(data['conference_id']), data['name'], data['paper_number'], paper)
+                if path == '/api/certificate/verify':
+                    paper, outcome = access.verify_author(
+                        db, int(data['conference_id']), data.get('name'), data.get('paper_number'),
+                        self.client_ip(), self.browser_id(), 'certificate')
+                    if not paper:
+                        return self.reply(403, {'error': access.MISMATCH})
+                    certificate = db.execute('SELECT eligible,pdf_path,downloaded_at FROM certificates WHERE author_id=?',
+                                             (paper['author_id'],)).fetchone()
+                    if not certificate or not certificate['eligible'] or not certificate['pdf_path']:
+                        return self.reply(200, {'status': 'Not Eligible'})
+                    if certificate['downloaded_at']:
+                        return self.reply(200, {'status': 'Downloaded'})
+                    token = access.issue_token(db, 'certificate', paper['author_id'])
+                    return self.reply(200, {'status': 'Not Downloaded', 'token': token, 'expires_in': access.TOKEN_SECONDS})
+                if path == '/api/certificate/download':
+                    return self.download_certificate(db, data)
+                if path == '/api/proceedings/unlock':
+                    if not access.verify_proceedings_password(
+                            db, data.get('password'), self.server.proceedings_password,
+                            self.client_ip(), self.browser_id()):
+                        return self.reply(403, {'error': access.MISMATCH})
+                    load_proceedings(self.server.proceedings_dir)
+                    token = access.issue_token(db, 'proceedings', lifetime=30 * 60)
+                    return self.reply(200, {'token': token, 'expires_in': 30 * 60})
+                if path == '/api/proceedings/catalog':
+                    return self.proceedings_catalog(db, data)
+                if path == '/api/proceedings/download':
+                    return self.download_proceedings(db, data)
             if path == '/api/generate':
                 result = export_pdf(document) if template_type == 'DOCX' else document
                 return self.reply(200, result, 'application/pdf', f'会议邀请函_{paper_number}.pdf')
             self.reply(404, {'error': '接口不存在。'})
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             self.reply(400, {'error': str(exc)})
+        except (OSError, json.JSONDecodeError):
+            self.reply(503, {'error': '文件尚未发布或暂时不可用。'})
         except sqlite3.Error:
             self.reply(500, {'error': '数据库操作失败，请检查数据文件。'})
         except ExportError as exc:
             self.reply(503, {'error': str(exc)})
+
+    def download_certificate(self, db, data):
+        token = data.get('token')
+        now = int(time.time())
+        if not isinstance(token, str) or len(token) > 256:
+            return self.reply(403, {'error': access.MISMATCH})
+        db.execute('BEGIN IMMEDIATE')
+        try:
+            row = db.execute('''
+              SELECT t.digest,t.author_id,c.pdf_path,c.downloaded_at,c.eligible
+              FROM access_tokens t JOIN certificates c ON c.author_id=t.author_id
+              WHERE t.digest=? AND t.purpose='certificate' AND t.expires_at>?
+                    AND t.used_at IS NULL
+            ''', (access.token_digest(token), now)).fetchone()
+            if not row or row['downloaded_at'] or not row['eligible']:
+                db.rollback()
+                return self.reply(403, {'error': access.MISMATCH})
+            pdf = private_file(self.server.certificates_dir, row['pdf_path'], '.pdf')
+            db.execute('UPDATE access_tokens SET used_at=? WHERE digest=?', (now, row['digest']))
+            db.execute('UPDATE certificates SET downloaded_at=? WHERE author_id=? AND downloaded_at IS NULL',
+                       (now, row['author_id']))
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        return self.reply(200, pdf, 'application/pdf', 'IEIR2026_Certificate.pdf')
+
+    def proceedings_catalog(self, db, data):
+        if not access.redeem_token(db, data.get('token'), 'proceedings'):
+            return self.reply(403, {'error': access.MISMATCH})
+        manifest = load_proceedings(self.server.proceedings_dir)
+        return self.reply(200, {'papers': [
+            {'id': paper['id'], 'title': paper['title'], 'authors': paper['authors']}
+            for paper in manifest['papers']]})
+
+    def download_proceedings(self, db, data):
+        if not access.redeem_token(db, data.get('token'), 'proceedings'):
+            return self.reply(403, {'error': access.MISMATCH})
+        manifest = load_proceedings(self.server.proceedings_dir)
+        kind = data.get('kind')
+        if kind == 'full':
+            filename, mime = manifest['full_pdf'], 'application/pdf'
+        elif kind == 'zip':
+            filename, mime = manifest['papers_zip'], 'application/zip'
+        elif kind == 'paper':
+            paper = next((item for item in manifest['papers'] if item['id'] == data.get('paper_id')), None)
+            if not paper:
+                return self.reply(404, {'error': '文件不存在'})
+            filename, mime = paper['file'], 'application/pdf'
+        else:
+            return self.reply(400, {'error': '下载类型无效'})
+        path = private_path(self.server.proceedings_dir, filename,
+                            '.zip' if kind == 'zip' else '.pdf')
+        return self.reply_file(path, mime, Path(filename).name)
+
+
+def private_path(root, name, suffix):
+    if not isinstance(name, str) or not name.lower().endswith(suffix):
+        raise ValueError('文件不存在')
+    base = Path(root).resolve()
+    candidate = (base / name).resolve()
+    if not candidate.is_relative_to(base) or not candidate.is_file():
+        raise ValueError('文件不存在')
+    return candidate
+
+
+def private_file(root, name, suffix):
+    return private_path(root, name, suffix).read_bytes()
+
+
+def load_proceedings(root):
+    manifest = Path(root) / 'manifest.json'
+    data = json.loads(manifest.read_text(encoding='utf-8'))
+    if not isinstance(data.get('papers'), list) or not data.get('full_pdf') or not data.get('papers_zip'):
+        raise ValueError('论文集尚未发布')
+    return data
 
 
 if __name__ == '__main__':
@@ -390,6 +558,13 @@ if __name__ == '__main__':
                         help='允许的远程前端Origin，多个用逗号分隔')
     parser.add_argument('--rate-limit', type=int, default=int(os.getenv('INVITATION_RATE_LIMIT', '30')),
                         help='每个IP每分钟每个公开接口的最大请求数')
+    parser.add_argument('--certificates-dir', type=Path,
+                        default=Path(os.getenv('IEIR_CERTIFICATES_DIR', ROOT / 'private-certificates')))
+    parser.add_argument('--invitations-dir', type=Path,
+                        default=Path(os.getenv('IEIR_INVITATIONS_DIR', ROOT / 'private-invitations')))
+    parser.add_argument('--proceedings-dir', type=Path,
+                        default=Path(os.getenv('IEIR_PROCEEDINGS_DIR', ROOT / 'private-proceedings')))
+    parser.add_argument('--proceedings-password', default=os.getenv('IEIR_PROCEEDINGS_PASSWORD', ''))
     args = parser.parse_args()
     initialize(args.db, args.demo)
     server = LocalServer((args.host, args.port), Handler)
@@ -400,6 +575,10 @@ if __name__ == '__main__':
     server.rate_limit = max(1, args.rate_limit)
     server.rate_windows = {}
     server.rate_lock = threading.Lock()
+    server.certificates_dir = args.certificates_dir
+    server.invitations_dir = args.invitations_dir
+    server.proceedings_dir = args.proceedings_dir
+    server.proceedings_password = args.proceedings_password
     browser_host = '127.0.0.1' if args.host in ('0.0.0.0', '::') else args.host
     print(f'Invitation generator: http://{browser_host}:{args.port}', flush=True)
     if args.host not in ('127.0.0.1', 'localhost', '::1') and not server.public_api_key:

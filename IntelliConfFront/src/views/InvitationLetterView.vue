@@ -6,7 +6,7 @@ import { getConferenceId } from '../router/navigation'
 const route = useRoute()
 const loaded = ref(false)
 const conferenceId = computed(() => getConferenceId(route.query))
-const supported = computed(() => conferenceId.value.toUpperCase() === 'IEIR2026')
+const supported = computed(() => !conferenceId.value || conferenceId.value.toUpperCase() === 'IEIR2026')
 const invitationUrl = computed(() => '/invitation/author.html?conference_id=1&embedded=1')
 </script>
 
