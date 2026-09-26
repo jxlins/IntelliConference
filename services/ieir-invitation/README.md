@@ -30,11 +30,13 @@ Admin UI: `http://127.0.0.1:8766/admin.html`
 
 ## Private roster, proceedings, and certificates
 
-Before changing the roster, back up the SQLite database and its `-wal` / `-shm`
-files while the service is stopped (or use SQLite's online backup API). Dry-run
-the **private** latest workbook, then apply it explicitly:
+Before changing the roster, create and verify a consistent SQLite snapshot
+with `backup_runtime.py` (online backup API), and retain the previous release
+link for rollback. Dry-run the **private** latest workbook, then apply it
+explicitly:
 
 ```text
+python backup_runtime.py --db <runtime-db> --out <unique-backup.sqlite3>
 python import_invitation_list.py --xlsx <private-list.xlsx> --db <runtime-db>
 python import_invitation_list.py --xlsx <private-list.xlsx> --db <runtime-db> --apply --replace-existing
 ```
