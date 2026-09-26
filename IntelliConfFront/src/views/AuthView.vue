@@ -26,6 +26,8 @@ const registerLoading = ref(false)
 const inviteTokenInfo = ref<InviteTokenInfo | null>(null)
 const loginFormRef = ref<FormInstance>()
 const registerFormRef = ref<FormInstance>()
+const proceedingsReady = ref(false)
+const certificatesReady = ref(false)
 
 const inviteToken = computed(() => String(route.query.token || ''))
 
@@ -185,7 +187,21 @@ async function handleRegister() {
   })
 }
 
-onMounted(loadInviteTokenInfo)
+async function loadPublicServices() {
+  try {
+    const response = await axios.get('/invitation/api/health')
+    proceedingsReady.value = response.data?.proceedings_ready === true
+    certificatesReady.value = response.data?.certificates_ready === true
+  } catch {
+    proceedingsReady.value = false
+    certificatesReady.value = false
+  }
+}
+
+onMounted(() => {
+  loadInviteTokenInfo()
+  loadPublicServices()
+})
 </script>
 
 <template>
@@ -199,8 +215,8 @@ onMounted(loadInviteTokenInfo)
       </p>
       <nav class="public-services" aria-label="IEIR 2026 author services">
         <RouterLink to="/invitation-letter-download">Invitation Letter</RouterLink>
-        <RouterLink to="/certificate-download">Certificate</RouterLink>
-        <RouterLink to="/proceedings">Conference Proceedings</RouterLink>
+        <RouterLink v-if="certificatesReady" to="/certificate-download">Certificate</RouterLink>
+        <RouterLink v-if="proceedingsReady" to="/proceedings">Conference Proceedings</RouterLink>
       </nav>
       <div v-if="inviteTokenInfo" class="invite-card">
         <strong>{{ inviteTokenInfo.conferenceName }}</strong>

@@ -70,6 +70,21 @@ class PublicHttpTest(unittest.TestCase):
                           {'Content-Type': 'application/json'}, method='POST')
         return self.opener.open(request)
 
+    def test_health_reports_only_released_public_services(self):
+        with self.opener.open(self.base + '/api/health') as response:
+            status = json.load(response)
+        self.assertTrue(status['proceedings_ready'])
+        self.assertTrue(status['certificates_ready'])
+
+        self.server.proceedings_password = ''
+        with app.connect(self.db_path) as db:
+            db.execute('UPDATE certificates SET confirmed_at=NULL')
+            db.commit()
+        with self.opener.open(self.base + '/api/health') as response:
+            status = json.load(response)
+        self.assertFalse(status['proceedings_ready'])
+        self.assertFalse(status['certificates_ready'])
+
     def test_certificate_credential_and_one_time_download(self):
         request = {'conference_id': 1, 'name': '  张三 ', 'paper_number': 'ai-001'}
         with self.post('/api/certificate/verify', request) as response:

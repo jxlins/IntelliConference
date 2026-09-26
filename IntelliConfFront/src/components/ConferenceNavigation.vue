@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, type Component } from 'vue'
+import { computed, onMounted, ref, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowLeft, Calendar, Message, Setting, Stamp, Tickets, UserFilled } from '@element-plus/icons-vue'
 import { conferenceLocation, getConferenceId, type ConferenceRouteName } from '../router/navigation'
@@ -20,6 +20,7 @@ const route = useRoute()
 const router = useRouter()
 const confId = computed(() => getConferenceId(route.query))
 const visible = computed(() => Boolean(route.meta.conferenceNav && confId.value))
+const readiness = ref({ proceedings: false, certificates: false })
 
 const navigationGroups: NavigationGroup[] = [
   {
@@ -75,6 +76,25 @@ const navigationGroups: NavigationGroup[] = [
   },
 ]
 
+const visibleGroups = computed(() => navigationGroups.map(group => ({
+  ...group,
+  items: group.items.filter(item =>
+    (item.name !== 'Proceedings' || readiness.value.proceedings)
+    && (item.name !== 'CertificateDownload' || readiness.value.certificates)),
+})))
+
+onMounted(async () => {
+  try {
+    const response = await fetch('/invitation/api/health')
+    if (!response.ok) return
+    const status = await response.json()
+    readiness.value = {
+      proceedings: status.proceedings_ready === true,
+      certificates: status.certificates_ready === true,
+    }
+  } catch { /* Keep unavailable services hidden. */ }
+})
+
 const currentPageLabel = computed(() => {
   const currentName = String(route.name || '')
   return navigationGroups.flatMap(group => group.items).find(item => item.name === currentName)?.label || '会议功能'
@@ -101,7 +121,7 @@ function navigate(name: ConferenceRouteName) {
       <strong>{{ confId }}</strong>
     </div>
     <div class="conference-links">
-      <template v-for="group in navigationGroups" :key="group.label">
+      <template v-for="group in visibleGroups" :key="group.label">
         <button
           v-if="group.items.length === 1"
           type="button"

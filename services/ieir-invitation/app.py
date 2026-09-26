@@ -361,10 +361,17 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(200, list_conferences(db))
                 if url.path == '/api/health':
                     engine = engine_status()
+                    certificates_ready = bool(db.execute('''
+                        SELECT 1 FROM certificates WHERE eligible=1 AND confirmed_at IS NOT NULL
+                        LIMIT 1
+                    ''').fetchone())
                     return self.reply(200, {
                         'pdf_available': engine['available'], 'engine': engine['engine'],
                         'public_api_key_required': bool(self.server.public_api_key),
                         'admin_api_key_required': bool(self.server.admin_api_key),
+                        'proceedings_ready': proceedings_ready(
+                            self.server.proceedings_dir, self.server.proceedings_password),
+                        'certificates_ready': certificates_ready,
                     })
             self.reply(404, {'error': '未找到页面。'})
         except ValueError as exc:
@@ -446,7 +453,8 @@ class Handler(BaseHTTPRequestHandler):
                             db, data.get('password'), self.server.proceedings_password,
                             self.client_ip(), self.browser_id()):
                         return self.reply(403, {'error': access.MISMATCH})
-                    load_proceedings(self.server.proceedings_dir)
+                    if not proceedings_ready(self.server.proceedings_dir, self.server.proceedings_password):
+                        return self.reply(503, {'error': '论文集尚未发布。'})
                     token = access.issue_token(db, 'proceedings', lifetime=30 * 60)
                     return self.reply(200, {'token': token, 'expires_in': 30 * 60})
                 if path == '/api/proceedings/catalog':
@@ -541,6 +549,20 @@ def load_proceedings(root):
     if not isinstance(data.get('papers'), list) or not data.get('full_pdf') or not data.get('papers_zip'):
         raise ValueError('论文集尚未发布')
     return data
+
+
+def proceedings_ready(root, password):
+    if not password:
+        return False
+    try:
+        manifest = load_proceedings(root)
+        private_path(root, manifest['full_pdf'], '.pdf')
+        private_path(root, manifest['papers_zip'], '.zip')
+        for paper in manifest['papers']:
+            private_path(root, paper['file'], '.pdf')
+        return True
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+        return False
 
 
 if __name__ == '__main__':
