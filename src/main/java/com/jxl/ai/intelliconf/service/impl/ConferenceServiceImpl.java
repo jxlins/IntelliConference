@@ -330,6 +330,14 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
 
     @Override
     public IPage<ConferencePageRespDTO> pageConference(ConferencePageRepDTO requestParam) {
+        String userId = UserContext.getUserId();
+        String username = UserContext.getUsername();
+        if (!StringUtils.hasText(userId) && !StringUtils.hasText(username)) {
+            throw new ClientException("用户未登录或登录态已失效");
+        }
+        // The owner filter comes from the authenticated context, never a query parameter.
+        requestParam.setCreateUser(userId);
+        requestParam.setCreatorUsername(username);
         return baseMapper.pageConference(requestParam);
     }
 

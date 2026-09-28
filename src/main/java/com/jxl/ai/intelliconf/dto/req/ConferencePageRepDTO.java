@@ -16,4 +16,7 @@ public class ConferencePageRepDTO extends Page<ConferenceDO> {
      */
     private String createUser;
 
+    /** Legacy conferences may store the creator's username rather than user ID. */
+    private String creatorUsername;
+
 }
