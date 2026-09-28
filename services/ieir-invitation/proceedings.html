@@ -19,10 +19,10 @@
 <body>
 <main>
   <h1>Conference Proceedings</h1>
-  <p>IEIR 2026 · Access is available to participants with the conference password.</p>
-  <section id="gate">
+  <p>IEIR 2026 · Participants can access the proceedings after publication with the conference password.</p>
+  <section id="gate" hidden>
     <label for="password">Access password</label>
-    <input id="password" type="password" autocomplete="off" maxlength="200">
+    <input id="password" type="password" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" maxlength="6">
     <button id="unlock">Open proceedings</button>
   </section>
   <section id="downloads" hidden>
@@ -33,7 +33,7 @@
     <input id="search" type="search" autocomplete="off">
     <div id="papers"></div>
   </section>
-  <p id="message" role="status"></p>
+  <p id="message" role="status">Checking availability…</p>
 </main>
 <script>
 (() => {
@@ -78,9 +78,14 @@
     } catch (error) { message(error.message); }
   }
   $('unlock').onclick = async () => {
+    const password = $('password').value;
+    if (!/^[0-9]{6}$/.test(password)) {
+      message('Enter the 6-digit conference password.');
+      return;
+    }
     $('unlock').disabled = true;
     try {
-      const response = await request('unlock', {password:$('password').value});
+      const response = await request('unlock', {password});
       token = (await response.json()).token;
       const catalog = await request('catalog', {token});
       papers = (await catalog.json()).papers;
@@ -94,6 +99,21 @@
   document.querySelectorAll('[data-kind]').forEach(button => {
     button.onclick = () => download(button.dataset.kind);
   });
+  const healthUrl = location.pathname.startsWith('/invitation/') ? '/invitation/api/health' : '/api/health';
+  fetch(healthUrl, {cache:'no-store'})
+    .then(response => {
+      if (!response.ok) throw new Error('Availability check failed. Please try again later.');
+      return response.json();
+    })
+    .then(status => {
+      if (status.proceedings_ready === true) {
+        $('gate').hidden = false;
+        message('');
+      } else {
+        message('Proceedings are not yet published. Please check back later.');
+      }
+    })
+    .catch(() => message('Availability check failed. Please try again later.'));
 })();
 </script>
 </body>
