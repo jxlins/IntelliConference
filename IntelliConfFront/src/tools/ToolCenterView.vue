@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getConferenceId } from '../router/navigation'
 import { resolveConferenceId } from '../core/conference'
+import ToolHistory from './ToolHistory.vue'
 import ToolList from './ToolList.vue'
 
 const route = useRoute()
@@ -33,6 +34,7 @@ watch(shortName, async (key, _, onCleanup) => {
     <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
     <ToolList v-else-if="conferenceId" :conference-id="conferenceId" :short-name="shortName" />
     <el-skeleton v-else animated :rows="5" />
+    <ToolHistory v-if="conferenceId" :conference-id="conferenceId" />
   </main>
 </template>
 

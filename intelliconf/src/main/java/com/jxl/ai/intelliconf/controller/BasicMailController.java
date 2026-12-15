@@ -1,6 +1,8 @@
 package com.jxl.ai.intelliconf.controller;
 
 import com.jxl.ai.intelliconf.tools.ToolRegistry;
+import com.jxl.ai.intelliconf.tools.ToolExecution;
+import jakarta.servlet.http.HttpServletRequest;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import com.jxl.ai.intelliconf.common.convention.result.Result;
 import com.jxl.ai.intelliconf.common.convention.result.Results;
@@ -26,11 +28,12 @@ import java.util.stream.Collectors;
 public class BasicMailController {
 
     private final ToolRegistry tools;
+    private final ToolExecution execution;
     private final BasicMailSendService basicMailSendService;
     private final ConferencePermissionService conferencePermissionService;
 
     @PostMapping("/api/mail/basic-send")
-    public Result<BasicMailSendRespDTO> sendBasicMail(@RequestBody BasicMailSendReqDTO reqDTO) {
+    public Result<BasicMailSendRespDTO> sendBasicMail(HttpServletRequest http, @RequestBody BasicMailSendReqDTO reqDTO) {
         if (reqDTO == null) {
             throw new ClientException("请求参数不能为空");
         }
@@ -59,14 +62,18 @@ public class BasicMailController {
             throw new ClientException("收件人邮箱不能为空");
         }
 
-        BasicMailSendRespDTO result = basicMailSendService.sendBatch(
-            reqDTO.getConfId(),
+        BasicMailSendRespDTO result = execution.execute(reqDTO.getConfId(), ToolExecution.taskId(http), "MAIL",
+                http.getHeader("X-Request-Id"), ToolExecution.digest(reqDTO.getSubject(), reqDTO.getContentBody(), recipients),
+                () -> basicMailSendService.sendBatch(
+                reqDTO.getConfId(),
                 null,
                 reqDTO.getSubject().trim(),
                 reqDTO.getContentBody().trim(),
                 recipients,
                 false
-        );
+        ), sent -> new ToolExecution.Outcome(sent.getFailCount() == 0 ? "SUCCESS" :
+                sent.getSuccessCount() == 0 ? "FAILED" : "PARTIAL",
+                "邮件发送成功 " + sent.getSuccessCount() + "，失败 " + sent.getFailCount()));
         return Results.success(result);
     }
 

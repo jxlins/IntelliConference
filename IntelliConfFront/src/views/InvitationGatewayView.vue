@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { CopyDocument, Link, Refresh, Tickets } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../utils/http'
+import { executionHeaders } from '../tools/execution'
 import { getConferenceId } from '../router/navigation'
 
 interface ConferenceInfo { id: number; title: string; shortName: string }
@@ -80,7 +81,7 @@ async function save() {
     const response = await http.put(`/api/conferences/${conference.value.id}/invitation-config`, {
       generatorConferenceId: config.generatorConferenceId,
       enabled: config.enabled,
-    })
+    }, { headers: executionHeaders(route.query) })
     if (!isSuccess(response.data)) throw new Error(response.data?.message || '保存失败')
     applyConfig(response.data.data)
     ElMessage.success('邀请函官网接口配置已保存')

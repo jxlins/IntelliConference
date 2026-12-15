@@ -31,6 +31,8 @@ IntelliConference/
 - [IEIR 作者服务](services/ieir-invitation/README.md)由 Nginx 转发，systemd 使用端口 18766。两个服务使用独立数据库。
 - [印章工具](tools/electronic-seal/README.md) · [数据库迁移](deploy/migrations/README.md) · [备份与恢复](deploy/backup/README.md)
 
+升级存量数据库请先阅读 [论文台账](docs/PAPER_LEDGER.md) 和 [工具执行记录](docs/TOOL_EXECUTION.md)。两项均需新增数据表。
+
 ## 版本管理与验证
 
 整个项目共用一个 Git 仓库。提交源码、依赖清单、锁文件、测试、虚构样例、数据库结构与运维脚本。密钥、真实名单、签章模板、运行库、论文、交付包、构建产物和本地开发记录留在仓库外。

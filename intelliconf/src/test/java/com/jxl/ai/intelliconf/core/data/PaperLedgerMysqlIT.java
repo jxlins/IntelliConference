@@ -10,6 +10,11 @@ import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 
 import java.util.List;
+import com.jxl.ai.intelliconf.tools.ToolExecution;
+import com.jxl.ai.intelliconf.tools.ToolRegistry;
+import com.jxl.ai.intelliconf.common.biz.user.UserContext;
+import com.jxl.ai.intelliconf.common.biz.user.UserInfoDTO;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
@@ -20,7 +25,7 @@ class PaperLedgerMysqlIT {
     void importsIntoEmptyIsolatedSchema() {
         var source = new DriverManagerDataSource("jdbc:mysql://127.0.0.1:" + System.getenv("INTELLICONF_TEST_PORT")
                 + "/ledger_test?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
-        for (String name : List.of("conferences", "conf_contact_pool", "conf_member", "conf_paper", "conf_paper")) {
+        for (String name : List.of("conferences", "conf_contact_pool", "conf_member", "conf_paper", "conf_paper", "conf_tool_run", "conf_tool_run")) {
             new ResourceDatabasePopulator(new ClassPathResource("database/" + name + ".sql")).execute(source);
         }
         var db = new JdbcTemplate(source);
@@ -38,5 +43,25 @@ class PaperLedgerMysqlIT {
         assertThrows(ClientException.class, () -> ledger.importRows(1L,"42",List.of(other),true));
         assertEquals(List.of(first), ledger.list(1L,"42"));
         assertEquals(List.of(other), ledger.list(2L,"42"));
+
+        var runs = new ToolExecution(mock(ToolRegistry.class), db);
+        var calls = new AtomicInteger();
+        UserContext.setUser(UserInfoDTO.builder().userId("42").username("demo").build());
+        try {
+            Runnable submit = () -> runs.execute(1L, 7L, "MAIL", "test-example-123456", ToolExecution.digest("demo"),
+                    calls::incrementAndGet, count -> new ToolExecution.Outcome("SUCCESS", "test"));
+            submit.run();
+            assertThrows(ClientException.class, submit::run);
+            assertEquals(1, calls.get());
+            assertTrue(runs.recent(2L, null).isEmpty());
+            assertTrue(runs.recent(1L, 8L).isEmpty());
+            assertEquals("SUCCESS", runs.recent(1L, 7L).get(0).state());
+            assertThrows(IllegalStateException.class, () -> runs.execute(1L, null, "MAIL", "test-example-123457",
+                    ToolExecution.digest("demo"), () -> { throw new IllegalStateException("private"); }, result -> null));
+            assertEquals("FAILED", runs.recent(1L, null).get(0).state());
+            assertFalse(runs.recent(1L, null).get(0).summary().contains("private"));
+        } finally {
+            UserContext.removeUser();
+        }
     }
 }

@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Download, Picture, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../utils/http'
+import { executionHeaders } from '../tools/execution'
 import { resolveConferenceId } from '../core/conference'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
@@ -170,6 +171,7 @@ async function stampPdf() {
     ).catch(() => false)
     if (!confirmed) return
     const response = await http.post('/api/intelli-conf/v1/electronic-seal/stamp', data, {
+      headers: executionHeaders(route.query),
       responseType: 'blob',
       timeout: 120000,
     })

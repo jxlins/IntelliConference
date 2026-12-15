@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import http from '../utils/http'
+import { executionHeaders } from '../tools/execution'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 interface Participant {
@@ -92,7 +93,8 @@ async function apiSendBasicMail(payload: {
   contentBody: string
   recipients: RecipientPayload[]
 }) {
-  const res = await http.post('/api/mail/basic-send', payload)
+  const res = await http.post('/api/mail/basic-send', payload, { headers: executionHeaders(route.query), timeout: 120000 })
+  if (res.data.code !== '0') throw new Error(res.data.message || '发送失败')
   return res.data.data
 }
 
@@ -284,7 +286,7 @@ async function handleSend() {
     const result = await apiSendBasicMail(payload)
     ElMessage.success(`发送完成：成功 ${result.successCount || 0}，失败 ${result.failCount || 0}`)
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || '发送失败，请稍后重试')
+    ElMessage.error(err.response?.data?.message || err.message || '请核对执行记录后再重试')
   } finally {
     sending.value = false
   }

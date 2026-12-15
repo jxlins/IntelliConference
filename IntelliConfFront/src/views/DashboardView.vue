@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, Tickets, User, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import http from '../utils/http'
+import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
@@ -801,6 +802,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             <span>提交时间：{{ formatDateTime(activeTask.submittedAt) }}</span>
           </div>
 
+          <ToolHistory v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask)"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
 

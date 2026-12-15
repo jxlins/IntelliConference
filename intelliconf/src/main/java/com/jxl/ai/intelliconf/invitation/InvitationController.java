@@ -1,6 +1,7 @@
 package com.jxl.ai.intelliconf.invitation;
 
 import com.jxl.ai.intelliconf.tools.ToolRegistry;
+import com.jxl.ai.intelliconf.tools.ToolExecution;
 import com.jxl.ai.intelliconf.common.convention.result.Result;
 import com.jxl.ai.intelliconf.common.convention.result.Results;
 import com.jxl.ai.intelliconf.enums.ConferenceRole;
@@ -29,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 public class InvitationController {
 
     private final ToolRegistry tools;
+    private final ToolExecution execution;
     private final InvitationGatewayService invitationGatewayService;
     private final InvitationRateLimiter invitationRateLimiter;
     private final ConferencePermissionService conferencePermissionService;
@@ -41,11 +43,14 @@ public class InvitationController {
     }
 
     @PutMapping("/api/conferences/{conferenceId}/invitation-config")
-    public Result<InvitationConfigRespDTO> saveConfig(@PathVariable Long conferenceId,
+    public Result<InvitationConfigRespDTO> saveConfig(HttpServletRequest http, @PathVariable Long conferenceId,
                                                        @RequestBody InvitationConfigReqDTO request) {
         tools.requireEnabled(conferenceId, "INVITATION");
         conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.OPERATOR);
-        return Results.success(invitationGatewayService.saveConfig(conferenceId, request));
+        return Results.success(execution.execute(conferenceId, ToolExecution.taskId(http), "INVITATION",
+                http.getHeader("X-Request-Id"), ToolExecution.digest(request.getGeneratorConferenceId(), request.getEnabled()),
+                () -> invitationGatewayService.saveConfig(conferenceId, request),
+                saved -> new ToolExecution.Outcome("SUCCESS", "邀请函配置已保存，服务会议编号 " + saved.getGeneratorConferenceId())));
     }
 
     @PostMapping("/api/conferences/{conferenceId}/invitation-config/rotate-key")

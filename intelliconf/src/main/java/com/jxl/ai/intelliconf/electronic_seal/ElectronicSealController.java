@@ -1,6 +1,8 @@
 package com.jxl.ai.intelliconf.electronic_seal;
 
 import com.jxl.ai.intelliconf.tools.ToolRegistry;
+import com.jxl.ai.intelliconf.tools.ToolExecution;
+import jakarta.servlet.http.HttpServletRequest;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -25,6 +27,7 @@ import java.util.Locale;
 public class ElectronicSealController {
 
     private final ToolRegistry tools;
+    private final ToolExecution execution;
     private final ElectronicSealService electronicSealService;
 
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.IMAGE_PNG_VALUE)
@@ -44,7 +47,7 @@ public class ElectronicSealController {
     }
 
     @PostMapping(value = "/stamp", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_PDF_VALUE)
-    public ResponseEntity<byte[]> stamp(
+    public ResponseEntity<byte[]> stamp(HttpServletRequest http,
             @RequestParam("conferenceId") Long conferenceId,
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "sealImage", required = false) MultipartFile sealImage,
@@ -67,11 +70,13 @@ public class ElectronicSealController {
         }
 
         try {
-            byte[] result = electronicSealService.stampPdf(
-                    file.getBytes(),
-                    sealImage == null || sealImage.isEmpty() ? null : sealImage.getBytes(),
-                    new ElectronicSealOptions(name, centerText, page, position, x, y, size, opacity)
-            );
+            byte[] pdf = file.getBytes();
+            byte[] seal = sealImage == null || sealImage.isEmpty() ? null : sealImage.getBytes();
+            var options = new ElectronicSealOptions(name, centerText, page, position, x, y, size, opacity);
+            byte[] result = execution.execute(conferenceId, ToolExecution.taskId(http), "SEAL",
+                    http.getHeader("X-Request-Id"), ToolExecution.digest(pdf, seal, name, centerText, page, position, x, y, size, opacity),
+                    () -> electronicSealService.stampPdf(pdf, seal, options),
+                    output -> new ToolExecution.Outcome("SUCCESS", "已生成 PDF，文件标识 " + ToolExecution.digest(output)));
             return ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
                     .contentType(MediaType.APPLICATION_PDF)
