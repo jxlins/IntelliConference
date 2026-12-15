@@ -25,6 +25,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.Calendar;
+import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Set;
+import com.jxl.ai.intelliconf.core.workflow.TaskGate;
 import java.util.Date;
 import java.util.List;
 import java.util.HashMap;
@@ -37,6 +42,8 @@ public class TaskMailAutomationService {
 
     private static final int GENERATE_AHEAD_DAYS = 7;
 
+    private final TaskGate gate;
+    private final ConferenceTaskService workflow;
     private final ConfTaskMailPlanMapper planMapper;
     private final ConfTaskMapper taskMapper;
     private final ConferenceMapper conferenceMapper;
@@ -95,7 +102,16 @@ public class TaskMailAutomationService {
         plan.setSubject(request.getSubject().trim());
         plan.setContentBody(request.getContentBody().trim());
         plan.setPlannedSendTime(request.getPlannedSendTime() == null ? plan.getPlannedSendTime() : request.getPlannedSendTime());
-        plan.setSelectedEmails(serializeEmails(request.getSelectedEmails()));
+        if (!"PENDING_REVIEW".equals(plan.getStatus())) throw new ClientException("请先刷新邮件状态");
+        var current = addresses(plan);
+        if (request.getSelectedEmails() == null || request.getSelectedEmails().isEmpty()) {
+            throw new ClientException("请明确选择收件人");
+        }
+        var chosen = request.getSelectedEmails().stream().filter(StringUtils::hasText)
+                .map(this::normalize).distinct().toList();
+        if (chosen.isEmpty() || !current.keySet().containsAll(chosen)) throw new ClientException("收件人已变化，请刷新");
+        plan.setRecipientCount(chosen.size());
+        plan.setSelectedEmails(serializeEmails(chosen));
         plan.setStatus("APPROVED");
         plan.setApprovedBy(currentUserId());
         plan.setApprovedAt(now);
@@ -114,6 +130,7 @@ public class TaskMailAutomationService {
             throw new ClientException("邮件已发送或正在发送，不能拒绝");
         }
         Date now = new Date();
+        if (!"PENDING_REVIEW".equals(plan.getStatus())) throw new ClientException("仅待审草稿可拒绝");
         plan.setStatus("REJECTED");
         plan.setApprovedBy(currentUserId());
         plan.setApprovedAt(now);
@@ -142,8 +159,8 @@ public class TaskMailAutomationService {
         ConfTaskMailPlanDO plan = requirePlan(conferenceId, planId);
         ConfTaskDO task = taskMapper.selectById(plan.getTaskId());
         requireApprover(conferenceId, task);
-        if (!"PENDING_REVIEW".equals(plan.getStatus())) {
-            throw new ClientException("只有待审核状态的邮件可以重新生成");
+        if (!List.of("PENDING_REVIEW", "REJECTED").contains(plan.getStatus())) {
+            throw new ClientException("仅待审核或已拒绝的邮件可以重新生成");
         }
         ConferenceDO conference = conferenceMapper.selectById(plan.getConferenceId());
         MailContent content = resolveContent(conference, task, plan.getTargetRole());
@@ -163,7 +180,12 @@ public class TaskMailAutomationService {
         ConfTaskMailPlanDO plan = requirePlan(conferenceId, planId);
         ConfTaskDO task = taskMapper.selectById(plan.getTaskId());
         requireApprover(conferenceId, task);
-        if (!"FAILED".equals(plan.getStatus())) throw new ClientException("只有发送失败的邮件可以重试");
+        if (!List.of("FAILED", "PARTIAL").contains(plan.getStatus())
+                || !StringUtils.hasText(plan.getSelectedEmails())) throw new ClientException("无可确认的失败名单，请核对发送结果");
+        gate.check(task, new Date());
+        if (!addresses(plan).keySet().containsAll(parseEmails(plan.getSelectedEmails()))) {
+            throw new ClientException("原收件人已不在会议角色中，请先核对名册");
+        }
         plan.setStatus("APPROVED");
         plan.setPlannedSendTime(new Date());
         plan.setErrorMessage(null);
@@ -172,12 +194,14 @@ public class TaskMailAutomationService {
         return toResp(plan);
     }
 
-    @Transactional
     public void sendApprovedDuePlans() {
         List<ConfTaskMailPlanDO> plans = planMapper.selectList(Wrappers.lambdaQuery(ConfTaskMailPlanDO.class)
                 .eq(ConfTaskMailPlanDO::getStatus, "APPROVED")
                 .le(ConfTaskMailPlanDO::getPlannedSendTime, new Date()));
-        for (ConfTaskMailPlanDO plan : plans) sendOne(plan);
+        for (ConfTaskMailPlanDO plan : plans) {
+            try { sendOne(plan); }
+            catch (RuntimeException ex) { log.error("邮件计划异常，需核对结果 planId={}", plan.getId(), ex); }
+        }
     }
 
     private boolean createPlanIfMissingWhenNear(ConfTaskDO task) {
@@ -186,6 +210,7 @@ public class TaskMailAutomationService {
     }
 
     private boolean createPlanIfMissing(ConfTaskDO task) {
+        if (!TaskGate.sendsMail(task) || List.of("COMPLETED", "CANCELLED").contains(task.getTaskStatus())) return false;
         Long count = planMapper.selectCount(Wrappers.lambdaQuery(ConfTaskMailPlanDO.class).eq(ConfTaskMailPlanDO::getTaskId, task.getId()));
         if (count != null && count > 0) return false;
         ConferenceDO conference = conferenceMapper.selectById(task.getConferenceId());
@@ -231,7 +256,12 @@ public class TaskMailAutomationService {
             draft.setSubject(templateRenderService.render(template.getSubjectTemplate(), variables));
             draft.setContentBody(templateRenderService.render(bodyTemplate, variables));
             draft.setUpdatedAt(new Date());
-            planMapper.updateById(draft);
+            planMapper.update(null, Wrappers.lambdaUpdate(ConfTaskMailPlanDO.class)
+                    .eq(ConfTaskMailPlanDO::getId, draft.getId())
+                    .eq(ConfTaskMailPlanDO::getStatus, "PENDING_REVIEW")
+                    .set(ConfTaskMailPlanDO::getSubject, draft.getSubject())
+                    .set(ConfTaskMailPlanDO::getContentBody, draft.getContentBody())
+                    .set(ConfTaskMailPlanDO::getUpdatedAt, draft.getUpdatedAt()));
         }
     }
 
@@ -292,49 +322,96 @@ public class TaskMailAutomationService {
         return "会议征稿与投稿提醒（邀请学者关注并投稿）";
     }
 
-    private void sendOne(ConfTaskMailPlanDO plan) {
-        plan.setStatus("SENDING");
-        plan.setUpdatedAt(new Date());
-        planMapper.updateById(plan);
-        try {
-            List<ContactDTO> fullList = memberService.getParticipantsByRole(plan.getConferenceId(), plan.getTargetRole());
-            if (fullList == null || fullList.isEmpty()) throw new ClientException("没有找到符合发送角色的收件人");
-            List<String> selected = parseEmails(plan.getSelectedEmails());
-            List<ContactDTO> recipients = (selected == null || selected.isEmpty())
-                    ? fullList
-                    : fullList.stream().filter(c -> c.getEmail() != null && selected.contains(c.getEmail().trim().toLowerCase(java.util.Locale.ROOT))).toList();
-            if (recipients.isEmpty()) throw new ClientException("审核勾选的收件人已不在该角色范围内，请重新审核");
-            BasicMailSendRespDTO result = basicMailSendService.sendBatch(plan.getConferenceId(), null,
-                    plan.getSubject(), plan.getContentBody(), recipients, false);
-            int success = result.getSuccessCount() == null ? 0 : result.getSuccessCount();
-            int failed = result.getFailCount() == null ? 0 : result.getFailCount();
-            plan.setRecipientCount(recipients.size());
-            plan.setSuccessCount(success);
-            plan.setFailCount(failed);
-            plan.setStatus(success > 0 ? "SENT" : "FAILED");
-            plan.setSentAt(success > 0 ? new Date() : null);
-            plan.setErrorMessage(success > 0 ? null : firstFailure(result));
-            if (success > 0) completeTask(plan.getTaskId());
-        } catch (Exception ex) {
-            plan.setStatus("FAILED");
-            plan.setErrorMessage(safeMessage(ex));
-            log.error("Task mail delivery failed, planId={}", plan.getId(), ex);
-        }
-        plan.setUpdatedAt(new Date());
-        planMapper.updateById(plan);
+    private String normalize(String email) {
+        return email.trim().toLowerCase(Locale.ROOT);
     }
 
-    private void completeTask(Long taskId) {
-        ConfTaskDO task = taskMapper.selectById(taskId);
-        if (task == null || "COMPLETED".equals(task.getTaskStatus())) return;
-        Date now = new Date();
-        task.setTaskStatus("COMPLETED");
-        task.setActualEndTime(now);
-        task.setSubmittedAt(now);
-        task.setCompletedByName("SYSTEM_MAIL");
-        task.setCompletionDesc("邮件经负责人审核后由系统按计划发送");
-        task.setUpdateTime(now);
-        taskMapper.updateById(task);
+    private Map<String, ContactDTO> addresses(ConfTaskMailPlanDO plan) {
+        Map<String, ContactDTO> result = new LinkedHashMap<>();
+        var contacts = memberService.getParticipantsByRole(plan.getConferenceId(), plan.getTargetRole());
+        if (contacts != null) for (var contact : contacts) {
+            if (StringUtils.hasText(contact.getEmail())) result.putIfAbsent(normalize(contact.getEmail()), contact);
+        }
+        return result;
+    }
+
+    private boolean actionable(ConfTaskMailPlanDO plan, ConfTaskDO task) {
+        return task != null && plan.getConferenceId().equals(task.getConferenceId()) && TaskGate.sendsMail(task)
+                && List.of("NOT_STARTED", "IN_PROGRESS", "REJECTED").contains(task.getTaskStatus());
+    }
+
+    // Reserve in a committed statement. A second scheduler must not repeat an external send.
+    void sendOne(ConfTaskMailPlanDO plan) {
+        int claimed = planMapper.update(null, Wrappers.lambdaUpdate(ConfTaskMailPlanDO.class)
+                .eq(ConfTaskMailPlanDO::getId, plan.getId())
+                .eq(ConfTaskMailPlanDO::getStatus, "APPROVED")
+                .le(ConfTaskMailPlanDO::getPlannedSendTime, new Date())
+                .set(ConfTaskMailPlanDO::getStatus, "SENDING"));
+        if (claimed != 1) return;
+        plan = planMapper.selectById(plan.getId());
+        var task = taskMapper.selectById(plan.getTaskId());
+        var selected = parseEmails(plan.getSelectedEmails());
+        if (!actionable(plan, task)) {
+            saveState(plan, "CANCELLED", "任务已结束或不再适用");
+            return;
+        }
+        if (selected == null) {
+            saveState(plan, "PENDING_REVIEW", "旧计划缺少收件人快照，请重新审核");
+            return;
+        }
+        var remaining = new LinkedHashSet<String>();
+        selected.forEach(email -> remaining.add(normalize(email)));
+        boolean sending = false;
+        try {
+            gate.check(task, new Date());
+            var contacts = addresses(plan);
+            if (!contacts.keySet().containsAll(remaining)) {
+                saveState(plan, plan.getSuccessCount() > 0 ? "PARTIAL" : "PENDING_REVIEW", "名单变化，请核对未发送人员");
+                return;
+            }
+            var targets = remaining.stream().map(contacts::get).toList();
+            String failure = null;
+            // The direct mail API returns at most ten addresses per response.
+            for (int start = 0; start < targets.size(); start += 10) {
+                var chunk = targets.subList(start, Math.min(start + 10, targets.size()));
+                sending = true;
+                var result = basicMailSendService.sendBatch(plan.getConferenceId(), null,
+                        plan.getSubject(), plan.getContentBody(), chunk, false);
+                var successful = new LinkedHashSet<String>();
+                if (result.getSuccessEmails() != null) result.getSuccessEmails().forEach(e -> successful.add(normalize(e)));
+                if (result.getSuccessCount() == null || result.getSuccessCount() != successful.size()
+                        || result.getFailCount() == null || successful.size() + result.getFailCount() != chunk.size()
+                        || !chunk.stream().map(c -> normalize(c.getEmail())).toList().containsAll(successful)) {
+                    saveState(plan, "UNCERTAIN", "发送回执不完整，需人工确认，禁止自动重发");
+                    return;
+                }
+                remaining.removeAll(successful);
+                plan.setSuccessCount(plan.getSuccessCount() + successful.size());
+                plan.setFailCount(remaining.size());
+                plan.setSelectedEmails(String.join("\n", remaining));
+                if (result.getFailCount() > 0 && failure == null) failure = firstFailure(result);
+                saveState(plan, "SENDING", failure);
+                sending = false;
+            }
+            if (remaining.isEmpty()) {
+                plan.setSentAt(new Date());
+                saveState(plan, "SENT", null);
+                workflow.finishMailTask(plan.getConferenceId(), plan.getTaskId());
+            } else {
+                saveState(plan, plan.getSuccessCount() > 0 ? "PARTIAL" : "FAILED", failure);
+            }
+        } catch (RuntimeException e) {
+            if ("SENT".equals(plan.getStatus())) throw e;
+            saveState(plan, sending ? "UNCERTAIN" : plan.getSuccessCount() > 0 ? "PARTIAL" : "FAILED",
+                    sending ? "回执不确定，核对后再处理" : safeMessage(e));
+        }
+    }
+
+    private void saveState(ConfTaskMailPlanDO plan, String status, String message) {
+        plan.setStatus(status);
+        plan.setErrorMessage(message == null ? "" : message);
+        plan.setUpdatedAt(new Date());
+        planMapper.updateById(plan);
     }
 
     private TaskMailPlanRespDTO toResp(ConfTaskMailPlanDO plan) {
@@ -350,7 +427,7 @@ public class TaskMailAutomationService {
                 .targetRole(plan.getTargetRole()).subject(plan.getSubject())
                 .contentBody(plan.getContentBody()).plainBody(toPlainText(plan.getContentBody()))
                 .plannedSendTime(plan.getPlannedSendTime()).status(plan.getStatus())
-                .recipientCount(recipients == null ? 0 : recipients.size()).recipients(recipients)
+                .recipientCount(plan.getRecipientCount()).recipients(recipients)
                 .selectedEmails(parseEmails(plan.getSelectedEmails()))
                 .successCount(plan.getSuccessCount()).failCount(plan.getFailCount())
                 .generatedAt(plan.getGeneratedAt()).approvedAt(plan.getApprovedAt()).sentAt(plan.getSentAt())
@@ -359,6 +436,9 @@ public class TaskMailAutomationService {
 
     private void requireApprover(Long conferenceId, ConfTaskDO task) {
         String userId = currentUserId();
+        if (task == null || !conferenceId.equals(task.getConferenceId()) || !TaskGate.sendsMail(task)
+                || List.of("COMPLETED", "CANCELLED").contains(task.getTaskStatus())) throw new ClientException("任务已结束或无效");
+        memberRoleService.requireMember(conferenceId, userId);
         if (memberRoleService.isOrganizer(conferenceId, userId)) return;
         try {
             if (task != null && task.getPrincipalUserId() != null && task.getPrincipalUserId().equals(Long.valueOf(userId))) return;
@@ -369,7 +449,7 @@ public class TaskMailAutomationService {
 
     private ConfTaskMailPlanDO requirePlan(Long conferenceId, Long planId) {
         ConfTaskMailPlanDO plan = planMapper.selectOne(Wrappers.lambdaQuery(ConfTaskMailPlanDO.class)
-                .eq(ConfTaskMailPlanDO::getId, planId).eq(ConfTaskMailPlanDO::getConferenceId, conferenceId).last("limit 1"));
+                .eq(ConfTaskMailPlanDO::getId, planId).eq(ConfTaskMailPlanDO::getConferenceId, conferenceId).last("limit 1 for update"));
         if (plan == null) throw new ClientException("邮件计划不存在");
         return plan;
     }

@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, CircleCheck, Clock, EditPen, Message, Promotion, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import http from '../utils/http'
+import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 interface Milestone {
@@ -118,6 +118,9 @@ function roleLabel(role?: string) {
 
 function getTaskState(task: MailTask) {
   if (task.mailPlanStatus === 'SENT') return { key: 'SENT', label: '已发送', type: 'success' as const }
+  if (task.mailPlanStatus === 'PARTIAL') return { key: 'FAILED', label: '部分失败', type: 'warning' as const }
+  if (task.mailPlanStatus === 'UNCERTAIN') return { key: 'FAILED', label: '待人工核对', type: 'danger' as const }
+  if (task.mailPlanStatus === 'CANCELLED') return { key: 'REJECTED', label: '已取消', type: 'info' as const }
   if (task.mailPlanStatus === 'FAILED') return { key: 'FAILED', label: '发送异常', type: 'danger' as const }
   if (task.mailPlanStatus === 'REJECTED') return { key: 'REJECTED', label: '已拒绝', type: 'info' as const }
   if (['APPROVED', 'SENDING'].includes(task.mailPlanStatus || '')) return { key: 'QUEUED', label: task.mailPlanStatus === 'SENDING' ? '发送中' : '已审核待发送', type: 'warning' as const }
@@ -345,13 +348,31 @@ function toggleRecipient(email: string, checked: boolean) {
   selectedEmails.value = next
 }
 
+async function revisitPlan(action: 'retry' | 'regenerate') {
+  const plan = activeTask.value
+  if (!plan?.planId) return
+  if (action === 'retry') {
+    const ok = await ElMessageBox.confirm('仅重试本计划中尚未成功的地址，已成功地址不会重发。', '确认重试').catch(() => false)
+    if (!ok) return
+  }
+  approving.value = true
+  try {
+    await http.post(`/api/conferences/${conferenceId.value}/task-mail-plans/${plan.planId}/${action}`)
+    drawerVisible.value = false
+    ElMessage.success(action === 'retry' ? '已将失败名单加入发送队列' : '已生成待审核草稿')
+    await loadTasks()
+  } catch (e: any) {
+    ElMessage.error(e.response?.data?.message || '操作失败')
+  } finally { approving.value = false }
+}
+
 async function approveMail() {
   if (!activeTask.value || !mailForm.value.subject.trim() || !mailForm.value.contentBody.trim()) {
     ElMessage.warning('请完整填写邮件主题和正文')
     return
   }
   const checked = Array.from(selectedEmails.value)
-  if (activeTask.value.recipients?.length && checked.length === 0) {
+  if (checked.length === 0) {
     ElMessage.warning('请至少勾选一名收件人')
     return
   }
@@ -567,8 +588,9 @@ onMounted(loadPage)
             <div><span>流程节点</span><strong>{{ activeTask.milestoneName }}</strong></div>
             <div><span>发送对象</span><strong>{{ roleLabel(mailForm.targetRole) }}</strong></div>
           </div>
-          <el-alert title="以下内容由会议场景模板自动生成，请审核并按需修改；正文为纯文本便于查看。" type="info" :closable="false" show-icon />
-          <el-form label-position="top" class="review-form">
+          <el-alert v-if="activeTask.errorMsg" :title="activeTask.errorMsg" type="warning" :closable="false" />
+          <el-alert v-if="activeTask.mailPlanStatus === 'PENDING_REVIEW'" title="以下内容由会议场景模板自动生成，请审核并按需修改；正文为纯文本便于查看。" type="info" :closable="false" show-icon />
+          <el-form label-position="top" class="review-form" :disabled="!!activeTask.planId && activeTask.mailPlanStatus !== 'PENDING_REVIEW'">
             <el-form-item label="邮件主题" required><el-input v-model="mailForm.subject" /></el-form-item>
             <el-form-item required>
               <template #label>
@@ -602,8 +624,10 @@ onMounted(loadPage)
           </el-form>
           <div class="drawer-actions">
             <el-button @click="drawerVisible = false">稍后处理</el-button>
-            <el-button type="danger" plain :loading="rejecting" @click="rejectMail">拒绝</el-button>
-            <el-button type="primary" :loading="approving" @click="approveMail">审核通过并加入发送队列</el-button>
+            <el-button v-if="['PARTIAL', 'FAILED'].includes(activeTask.mailPlanStatus || '')" :loading="approving" @click="revisitPlan('retry')">重试未成功地址</el-button>
+            <el-button v-if="activeTask.mailPlanStatus === 'REJECTED'" :loading="approving" @click="revisitPlan('regenerate')">重新生成草稿</el-button>
+            <el-button v-if="activeTask.mailPlanStatus === 'PENDING_REVIEW'" type="danger" plain :loading="rejecting" @click="rejectMail">拒绝</el-button>
+            <el-button v-if="activeTask.mailPlanStatus === 'PENDING_REVIEW'" type="primary" :loading="approving" @click="approveMail">审核通过并加入发送队列</el-button>
           </div>
         </template>
       </div>

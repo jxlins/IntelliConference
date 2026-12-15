@@ -81,6 +81,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     private static final long TASK_CACHE_TTL_MINUTES = 30L;
 
     private final TaskGate taskGate;
+    private final com.jxl.ai.intelliconf.dao.mapper.ConfTaskMailPlanMapper mailPlans;
     private final ConfTaskInstanceMapper taskMapper;
     private final ConfTaskMapper conferenceTaskMapper;
     private final ConfTaskDefMapper taskDefMapper;
@@ -430,6 +431,27 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .stream().map(this::toLogResp).toList();
     }
 
+    @Override
+    @Transactional
+    public void finishMailTask(Long conferenceId, Long taskId) {
+        var task = requireGeneratedTask(conferenceId, taskId);
+        if (!TaskGate.sendsMail(task) || !assignable(task)) return;
+        var sent = mailPlans.selectOne(Wrappers.query(new com.jxl.ai.intelliconf.dao.entity.ConfTaskMailPlanDO())
+                .eq("conference_id", conferenceId).eq("task_id", taskId).eq("status", "SENT").eq("fail_count", 0)
+                .gt("recipient_count", 0).apply("success_count = recipient_count"));
+        if (sent == null) return;
+        Date now = new Date();
+        var patch = ConfTaskDO.builder().taskStatus("COMPLETED").actualEndTime(now).submittedAt(now)
+                .completedByName("SYSTEM_MAIL").completionDesc("全部已审核收件人发送成功").updateTime(now).build();
+        if (conferenceTaskMapper.update(patch, Wrappers.lambdaUpdate(ConfTaskDO.class)
+                .eq(ConfTaskDO::getId, taskId).eq(ConfTaskDO::getConferenceId, conferenceId)
+                .eq(ConfTaskDO::getTaskStatus, task.getTaskStatus())) != 1) return;
+        writeGeneratedTaskLog(conferenceId, taskId, "MAIL_COMPLETE", task.getTaskStatus(), "COMPLETED",
+                patch.getCompletionDesc(), null, "SYSTEM_MAIL", now);
+        recalculateStageProgress(conferenceId, task.getStageId(), null, now);
+        evictGeneratedTaskCacheAfterCommit(conferenceId);
+    }
+
     private boolean isReviewer(Long conferenceId, String actor) {
         return memberRoleService.isOrganizer(conferenceId, actor)
                 || memberRoleService.hasRole(conferenceId, actor, "GENERAL_CHAIR");
@@ -588,6 +610,18 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
         ConfTaskDO update = new ConfTaskDO();
         if (Set.of("COMPLETED", "CANCELLED", "PENDING_REVIEW").contains(existing.getTaskStatus())) return false;
+        if (TaskGate.sendsMail(existing) && (!java.util.Objects.equals(existing.getPlannedStartTime(), plannedTime[0])
+                || !java.util.Objects.equals(existing.getPlannedEndTime(), plannedTime[1]))) {
+            var plan = mailPlans.selectOne(Wrappers.query(new com.jxl.ai.intelliconf.dao.entity.ConfTaskMailPlanDO())
+                    .eq("conference_id", conferenceId).eq("task_id", existing.getId()).last("for update"));
+            if (plan != null && "SENDING".equals(plan.getStatus())) throw new ClientException("存在发送中邮件，请稍后调整日期");
+            if (plan != null && "APPROVED".equals(plan.getStatus())) {
+                plan.setStatus(plan.getSuccessCount() > 0 ? "PARTIAL" : "PENDING_REVIEW");
+                plan.setPlannedSendTime(plannedTime[0]);
+                plan.setErrorMessage("日程已调整，请重新核对");
+                mailPlans.updateById(plan);
+            }
+        }
         update.setTaskStatus(plannedTime[0].after(now) ? "NOT_STARTED" : "IN_PROGRESS");
         update.setRiskLevel(plannedTime[1].before(now) ? "OVERDUE" : "NORMAL");
         update.setStageId(stage.getId());
