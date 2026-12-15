@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, Tickets, User, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import http from '../utils/http'
+import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
 interface ConferenceInfo {
@@ -341,6 +342,8 @@ async function loadDashboard() {
       const taskResp = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/generated`)
       if (isSuccess(taskResp.data)) {
         tasks.value = taskResp.data.data || []
+        const resume = tasks.value.find(t => String(t.taskId) === route.query.resumeTask)
+        if (resume) await openTaskDetail(resume)
       }
     }
     void loadReviewCount()
@@ -797,6 +800,9 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             <span>完成人：{{ activeTask.completedByName || '尚未完成' }}</span>
             <span>提交时间：{{ formatDateTime(activeTask.submittedAt) }}</span>
           </div>
+
+          <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask)"
+            :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
 
           <div v-if="canManageAssignments" class="drawer-block">
             <div class="block-head">

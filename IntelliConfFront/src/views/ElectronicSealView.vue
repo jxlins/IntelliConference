@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Download, Picture, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../utils/http'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
@@ -161,6 +161,11 @@ async function stampPdf() {
     data.append('file', pdfFile.value)
     if (customSealFile.value) data.append('sealImage', customSealFile.value)
     appendOptions(data)
+    const confirmed = await ElMessageBox.confirm(
+      `文件：${pdfFile.value.name}，印章：${customSealFile.value?.name || form.name}`,
+      '核对用印材料', { confirmButtonText: '确认盖章', cancelButtonText: '返回修改' },
+    ).catch(() => false)
+    if (!confirmed) return
     const response = await http.post('/api/intelli-conf/v1/electronic-seal/stamp', data, {
       responseType: 'blob',
       timeout: 120000,

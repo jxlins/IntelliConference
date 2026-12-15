@@ -276,6 +276,11 @@ async function handleSend() {
       })),
     }
 
+    const confirmed = await ElMessageBox.confirm(
+      `会议：${conferenceTitle.value}\n主题：${payload.subject}\n共 ${payload.recipients.length} 位收件人：${payload.recipients.map(r => r.email).join('、')}`,
+      '核对收件人及邮件主题', { confirmButtonText: '确认发送', cancelButtonText: '返回修改' },
+    ).catch(() => false)
+    if (!confirmed || payload.confId !== conferenceId.value) return
     const result = await apiSendBasicMail(payload)
     ElMessage.success(`发送完成：成功 ${result.successCount || 0}，失败 ${result.failCount || 0}`)
   } catch (err: any) {
