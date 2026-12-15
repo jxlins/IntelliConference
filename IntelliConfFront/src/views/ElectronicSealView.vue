@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Download, Picture, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../utils/http'
+import { resolveConferenceId } from '../core/conference'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 type PageMode = 'last' | 'all' | 'number'
@@ -99,6 +100,7 @@ async function previewSeal() {
   previewLoading.value = true
   try {
     const data = new FormData()
+    data.append('conferenceId', String(await resolveConferenceId(confId.value)))
     data.append('name', form.name.trim())
     data.append('centerText', form.centerText.trim() || '电子专用章')
     const response = await http.post('/api/intelli-conf/v1/electronic-seal/preview', data, {
@@ -158,6 +160,7 @@ async function stampPdf() {
   stamping.value = true
   try {
     const data = new FormData()
+    data.append('conferenceId', String(await resolveConferenceId(confId.value)))
     data.append('file', pdfFile.value)
     if (customSealFile.value) data.append('sealImage', customSealFile.value)
     appendOptions(data)

@@ -1,3 +1,6 @@
+import { ElMessage } from 'element-plus'
+import http from '../utils/http'
+import { resolveConferenceId } from '../core/conference'
 import { createRouter, createWebHistory } from 'vue-router'
 import AuthView from '../views/AuthView.vue'
 import ConferencePortal from '../views/ConferencePortal.vue'
@@ -19,6 +22,7 @@ const conferenceScoped = { requiresAuth: true, requiresConference: true, confere
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/tools', name: 'ToolCenter', component: () => import('../tools/ToolCenterView.vue'), meta: conferenceScoped },
     { path: '/papers', name: 'PaperLedger', component: () => import('../core/data/PaperLedgerView.vue'), meta: conferenceScoped },
     { path: '/author-discovery', name: 'AuthorDiscovery', component: () => import('../views/AuthorDiscoveryView.vue'), meta: conferenceScoped },
     {
@@ -130,7 +134,8 @@ const router = createRouter({
 })
 
 // 简单的路由守卫（检查登录状态）
-router.beforeEach((to, _from, next) => {
+const toolCodes = new Map([['InvitationGateway', 'INVITATION'], ['ElectronicSeal', 'SEAL'], ['MailCompose', 'MAIL']])
+router.beforeEach(async (to, _from, next) => {
   const token = localStorage.getItem('token')
   
   if (to.meta.requiresAuth && !token) {
@@ -142,6 +147,18 @@ router.beforeEach((to, _from, next) => {
     // 会议内页面必须带会议标识，避免进入一个加载不出数据的空页面。
     next({ name: 'Portal' })
   } else {
+    const code = toolCodes.get(String(to.name))
+    if (code) {
+      try {
+        const id = await resolveConferenceId(getConferenceId(to.query))
+        const { data } = await http.get(`/api/conferences/${id}/tools`, { params: { taskId: to.query.fromTask } })
+        if (!data.data?.some((tool: { code: string }) => tool.code === code)) throw new Error()
+      } catch {
+        ElMessage.error('工具不可用，请核对会议权限及任务状态')
+        next({ name: 'ToolCenter', query: { confId: getConferenceId(to.query) } })
+        return
+      }
+    }
     next()
   }
 })

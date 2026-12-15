@@ -55,22 +55,20 @@ const navigationGroups: NavigationGroup[] = [
     defaultName: 'MailWorkflow',
     items: [
       { name: 'MailWorkflow', label: '自动化与审核' },
-      { name: 'MailCompose', label: '临时邮件' },
       { name: 'ConferenceMailAccount', label: '会议邮箱' },
     ],
   },
   {
-    label: '电子印章',
+    label: '工具中心',
     icon: Stamp,
-    defaultName: 'ElectronicSeal',
-    items: [{ name: 'ElectronicSeal', label: '电子印章' }],
+    defaultName: 'ToolCenter',
+    items: [{ name: 'ToolCenter', label: '工具中心' }],
   },
   {
     label: '作者服务',
     icon: Tickets,
     defaultName: 'InvitationLetter',
     items: [
-      { name: 'InvitationGateway', label: '官网邀请函接口' },
       { name: 'InvitationLetter', label: '作者邀请函' },
       { name: 'CertificateDownload', label: '参会证明' },
       { name: 'Proceedings', label: '会议论文集' },
@@ -103,6 +101,7 @@ const currentPageLabel = computed(() => {
 })
 
 function isGroupActive(group: NavigationGroup) {
+  if (group.defaultName === 'ToolCenter' && ['InvitationGateway', 'ElectronicSeal', 'MailCompose'].includes(String(route.name))) return true
   return group.items.some(item => item.name === route.name)
 }
 

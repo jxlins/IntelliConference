@@ -1,5 +1,6 @@
 package com.jxl.ai.intelliconf.tools;
 
+import com.jxl.ai.intelliconf.common.biz.user.UserContext;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import com.jxl.ai.intelliconf.dao.entity.ConfTaskDO;
@@ -71,6 +72,10 @@ public class ToolRegistry {
         }
         if ("COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus())) return List.of();
         return enabled.filter(tool -> tool.matches(task)).toList();
+    }
+
+    public void requireEnabled(Long conferenceId, String code) {
+        open(conferenceId, UserContext.getUserId(), null, code);
     }
 
     public Launch open(Long conferenceId, String actor, Long taskId, String code) {

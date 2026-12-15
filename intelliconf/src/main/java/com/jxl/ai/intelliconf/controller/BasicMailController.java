@@ -1,5 +1,6 @@
 package com.jxl.ai.intelliconf.controller;
 
+import com.jxl.ai.intelliconf.tools.ToolRegistry;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import com.jxl.ai.intelliconf.common.convention.result.Result;
 import com.jxl.ai.intelliconf.common.convention.result.Results;
@@ -24,6 +25,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class BasicMailController {
 
+    private final ToolRegistry tools;
     private final BasicMailSendService basicMailSendService;
     private final ConferencePermissionService conferencePermissionService;
 
@@ -45,6 +47,7 @@ public class BasicMailController {
             throw new ClientException("请选择至少一个发送对象");
         }
 
+        tools.requireEnabled(reqDTO.getConfId(), "MAIL");
         conferencePermissionService.requireAtLeastRole(reqDTO.getConfId(), ConferenceRole.OPERATOR);
 
         List<ContactDTO> recipients = reqDTO.getRecipients().stream()

@@ -1,5 +1,6 @@
 package com.jxl.ai.intelliconf.electronic_seal;
 
+import com.jxl.ai.intelliconf.tools.ToolRegistry;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -23,12 +24,15 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class ElectronicSealController {
 
+    private final ToolRegistry tools;
     private final ElectronicSealService electronicSealService;
 
     @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.IMAGE_PNG_VALUE)
     public ResponseEntity<byte[]> preview(
+            @RequestParam("conferenceId") Long conferenceId,
             @RequestParam("name") String name,
             @RequestParam(value = "centerText", defaultValue = "电子专用章") String centerText) {
+        tools.requireEnabled(conferenceId, "SEAL");
         byte[] seal = electronicSealService.generateSeal(name, centerText);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
@@ -41,6 +45,7 @@ public class ElectronicSealController {
 
     @PostMapping(value = "/stamp", consumes = MediaType.MULTIPART_FORM_DATA_VALUE, produces = MediaType.APPLICATION_PDF_VALUE)
     public ResponseEntity<byte[]> stamp(
+            @RequestParam("conferenceId") Long conferenceId,
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "sealImage", required = false) MultipartFile sealImage,
             @RequestParam(value = "name", required = false) String name,
@@ -51,6 +56,7 @@ public class ElectronicSealController {
             @RequestParam(value = "y", required = false) Float y,
             @RequestParam(value = "size", defaultValue = "120") Float size,
             @RequestParam(value = "opacity", defaultValue = "0.82") Float opacity) {
+        tools.requireEnabled(conferenceId, "SEAL");
         validateUpload(file);
         if (file.getSize() > ElectronicSealService.MAX_PDF_BYTES) {
             throw new ClientException("PDF 文件不能超过 25 MB");

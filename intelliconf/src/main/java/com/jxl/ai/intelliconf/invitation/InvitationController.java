@@ -1,5 +1,6 @@
 package com.jxl.ai.intelliconf.invitation;
 
+import com.jxl.ai.intelliconf.tools.ToolRegistry;
 import com.jxl.ai.intelliconf.common.convention.result.Result;
 import com.jxl.ai.intelliconf.common.convention.result.Results;
 import com.jxl.ai.intelliconf.enums.ConferenceRole;
@@ -27,12 +28,14 @@ import java.nio.charset.StandardCharsets;
 @RequiredArgsConstructor
 public class InvitationController {
 
+    private final ToolRegistry tools;
     private final InvitationGatewayService invitationGatewayService;
     private final InvitationRateLimiter invitationRateLimiter;
     private final ConferencePermissionService conferencePermissionService;
 
     @GetMapping("/api/conferences/{conferenceId}/invitation-config")
     public Result<InvitationConfigRespDTO> getConfig(@PathVariable Long conferenceId) {
+        tools.requireEnabled(conferenceId, "INVITATION");
         conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.VIEWER);
         return Results.success(invitationGatewayService.getConfig(conferenceId));
     }
@@ -40,12 +43,14 @@ public class InvitationController {
     @PutMapping("/api/conferences/{conferenceId}/invitation-config")
     public Result<InvitationConfigRespDTO> saveConfig(@PathVariable Long conferenceId,
                                                        @RequestBody InvitationConfigReqDTO request) {
+        tools.requireEnabled(conferenceId, "INVITATION");
         conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.OPERATOR);
         return Results.success(invitationGatewayService.saveConfig(conferenceId, request));
     }
 
     @PostMapping("/api/conferences/{conferenceId}/invitation-config/rotate-key")
     public Result<InvitationConfigRespDTO> rotateKey(@PathVariable Long conferenceId) {
+        tools.requireEnabled(conferenceId, "INVITATION");
         conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.OPERATOR);
         return Results.success(invitationGatewayService.rotateKey(conferenceId));
     }
@@ -53,6 +58,7 @@ public class InvitationController {
     @PostMapping("/api/conferences/{conferenceId}/invitation-config/test")
     public Result<InvitationEligibilityRespDTO> test(@PathVariable Long conferenceId,
                                                       @Valid @RequestBody InvitationLookupReqDTO request) {
+        tools.requireEnabled(conferenceId, "INVITATION");
         conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.OPERATOR);
         return Results.success(invitationGatewayService.testEligibility(conferenceId, request));
     }

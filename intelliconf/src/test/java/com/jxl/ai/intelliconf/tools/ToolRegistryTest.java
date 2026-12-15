@@ -44,6 +44,19 @@ class ToolRegistryTest {
     }
 
     @Test
+    void directCallsCannotBypassDisabledTool() {
+        com.jxl.ai.intelliconf.common.biz.user.UserContext.setUser(
+                com.jxl.ai.intelliconf.common.biz.user.UserInfoDTO.builder().userId("5").username("demo").build());
+        try {
+            when(members.isOrganizer(1L, "5")).thenReturn(true);
+            assertThrows(ClientException.class, () -> registry.requireEnabled(1L, "SEAL"));
+            assertDoesNotThrow(() -> registry.requireEnabled(1L, "MAIL"));
+        } finally {
+            com.jxl.ai.intelliconf.common.biz.user.UserContext.removeUser();
+        }
+    }
+
+    @Test
     void duplicateCodesRejected() {
         var entry = ToolRegistry.CATALOG.get(0);
         assertThrows(IllegalArgumentException.class, () -> ToolRegistry.validate(List.of(entry, entry)));
