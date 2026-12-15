@@ -3,12 +3,13 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../utils/http'
+import { resolveConferenceId } from '../conference'
 import { getConferenceId } from '../../router/navigation'
 
 interface Paper { number: string; title: string; decision: string; authors: string[] }
 interface Change { paper: Paper; status: string }
 const route = useRoute()
-const base = computed(() => `/api/conferences/${getConferenceId(route.query)}/papers`)
+const shortName = computed(() => getConferenceId(route.query))
 const papers = ref<Paper[]>([])
 const text = ref('')
 const preview = ref<Change[]>([])
@@ -34,10 +35,13 @@ function rows(): Paper[] {
 let latest = 0
 async function request(action: 'list' | 'preview' | 'confirm') {
   const id = ++latest
-  const url = base.value
+  const key = shortName.value
   busy.value = true
   problem.value = ''
   try {
+    const conferenceId = await resolveConferenceId(key)
+    if (id !== latest || key !== shortName.value) return
+    const url = `/api/conferences/${conferenceId}/papers`
     if (action !== 'list') {
       const { data } = await http.post(url + '/' + action, { rows: rows() })
       if (id !== latest) return
@@ -63,7 +67,7 @@ async function request(action: 'list' | 'preview' | 'confirm') {
     if (id === latest) busy.value = false
   }
 }
-watch(base, () => {
+watch(shortName, () => {
   papers.value = []
   text.value = ''
   preview.value = []

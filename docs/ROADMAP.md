@@ -55,3 +55,4 @@
 - 2026-12-15 · feat: require scoped evidence for lifecycle checks。六项任务沿用 SYSTEM_CHECK 配置，工作台显示举证条件。负责人或组织者上传，需审核时由另一位组织者核对最新文件并填写结论。禁止修改已结束任务证据。关闭前检查未完成的核心任务。委员会角色配置为空和未知规则均阻断。无需迁移。后端 49 项测试及前端构建通过。待双账号实测并发提交、材料替换和完整阶段流转，业务自动核对由 07 至 09 替换。下一步为 02。
 - 2026-12-15 · feat: register conference tools。GET /api/conferences/{conferenceId}/tools 和 POST /api/conferences/{conferenceId}/tools/{code}/open 可带 taskId。组织者可打开 INVITATION、SEAL、MAIL，服务端按实际任务匹配，启动不发送邮件、不用印。INTELLICONF_DISABLED_TOOLS 逗号分隔停用目录入口，不会关停独立服务。后端 52 项测试通过，无迁移。下一步为 03。
 - 2026-12-15 · feat: link conference papers to existing members。[论文操作与升级](PAPER_LEDGER.md)支持四列粘贴、差异预览、按会议隔离、按署名排序、重复跳过与冲突阻断。54 项指定后端测试含临时 MySQL 集成用例和前端构建通过。存量库需执行 conf_paper.sql，未修改生产库。变更历史与邀请函同步待后续补齐。下一步为 04。
+- 2026-12-15 · fix: resolve meeting short names for ledger requests。前端路由 confId 是会议简称，新增共享解析函数，校验数据库 ID 后访问台账，切换会议时丢弃旧请求。前端构建通过。
