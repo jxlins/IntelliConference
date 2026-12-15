@@ -51,6 +51,20 @@
 
 ## 变更日志
 
+### 首轮交付验证
+
+截至 a8cc59f，已交付 01 至 06 的首版。下一项为 07。验收前先应用 [论文表](PAPER_LEDGER.md) 和 [执行记录表](TOOL_EXECUTION.md)。既有独立服务仍使用各自的数据源。
+
+| 检查 | 结果 | 边界 |
+| --- | --- | --- |
+| Java 17 与临时 MySQL 8 | 58 项通过，含 PaperLedgerMysqlIT | 使用新建的 ledger_test 库，验证新表重复执行、会议隔离、重复提交及失败记录。未改生产库 |
+| Vue 类型检查与打包 | npm run build 通过 | 仍有大于 500 kB 的构建分块告警 |
+| Chrome 模拟接口 | 任务打开工具后返回原抽屉、论文列表加载、工具中心与历史记录展示均通过 | 使用构建后的页面与模拟响应。实际账号、文件下载、外部邮件和真实签章需在隔离环境另验 |
+
+后续按 [仓库开发约定](../AGENTS.md) 逐项更新。真实部署前先验证存量会议权限、服务升级顺序和回滚。
+
+### 分项记录
+
 - 2026-12-15 · docs: establish lifecycle roadmap。确定模块边界、验收顺序与发布规则。下一步为 01。
 - 2026-12-15 · feat: require scoped evidence for lifecycle checks。六项任务沿用 SYSTEM_CHECK 配置，工作台显示举证条件。负责人或组织者上传，需审核时由另一位组织者核对最新文件并填写结论。禁止修改已结束任务证据。关闭前检查未完成的核心任务。委员会角色配置为空和未知规则均阻断。无需迁移。后端 49 项测试及前端构建通过。待双账号实测并发提交、材料替换和完整阶段流转，业务自动核对由 07 至 09 替换。下一步为 02。
 - 2026-12-15 · feat: register conference tools。GET /api/conferences/{conferenceId}/tools 和 POST /api/conferences/{conferenceId}/tools/{code}/open 可带 taskId。组织者可打开 INVITATION、SEAL、MAIL，服务端按实际任务匹配，启动不发送邮件、不用印。INTELLICONF_DISABLED_TOOLS 逗号分隔停用目录入口，不会关停独立服务。后端 52 项测试通过，无迁移。下一步为 03。
