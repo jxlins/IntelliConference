@@ -1,0 +1,51 @@
+package com.jxl.ai.intelliconf.tools;
+
+import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
+import com.jxl.ai.intelliconf.dao.entity.ConfTaskDO;
+import com.jxl.ai.intelliconf.dao.mapper.ConfTaskMapper;
+import com.jxl.ai.intelliconf.service.ConferenceMemberRoleService;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ToolRegistryTest {
+    private final ConferenceMemberRoleService members = mock(ConferenceMemberRoleService.class);
+    private final ConfTaskMapper tasks = mock(ConfTaskMapper.class);
+    private final ToolRegistry registry = new ToolRegistry(members, tasks, "SEAL");
+
+    @Test
+    void enforcesOwnerAndAvailability() {
+        assertTrue(registry.available(1L, "5", null).isEmpty());
+        when(members.isOrganizer(1L, "5")).thenReturn(true);
+        assertEquals(2, registry.available(1L, "5", null).size());
+        for (String code : List.of("SEAL", "UNKNOWN")) {
+            assertThrows(ClientException.class, () -> registry.open(1L, "5", null, code));
+        }
+        assertThrows(ClientException.class, () -> registry.open(1L, "6", null, "MAIL"));
+        var mail = registry.open(1L, "5", null, "MAIL");
+        assertEquals(1L, mail.conferenceId());
+        assertEquals("MailCompose", mail.route());
+    }
+
+    @Test
+    void checksPersistedTaskScopeAndState() {
+        when(members.isOrganizer(1L, "5")).thenReturn(true);
+        assertThrows(ClientException.class, () -> registry.open(1L, "5", 2L, "INVITATION"));
+        var task = ConfTaskDO.builder().conferenceId(1L).id(2L).stageCode("CONFERENCE_PREPARATION")
+                .taskCode("PROCESS_VISA_INVITATION_LETTERS").taskType("DOCUMENT").taskStatus("IN_PROGRESS").build();
+        when(tasks.selectOne(any())).thenReturn(task);
+        assertEquals("InvitationGateway", registry.open(1L, "5", 2L, "INVITATION").route());
+        assertThrows(ClientException.class, () -> registry.open(1L, "5", 2L, "MAIL"));
+        task.setTaskStatus("COMPLETED");
+        assertThrows(ClientException.class, () -> registry.open(1L, "5", 2L, "INVITATION"));
+    }
+
+    @Test
+    void duplicateCodesRejected() {
+        var entry = ToolRegistry.CATALOG.get(0);
+        assertThrows(IllegalArgumentException.class, () -> ToolRegistry.validate(List.of(entry, entry)));
+    }
+}
