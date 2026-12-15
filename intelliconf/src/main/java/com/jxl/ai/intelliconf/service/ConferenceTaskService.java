@@ -25,6 +25,7 @@ public interface ConferenceTaskService {
     void assignTask(Long conferenceId, Long taskId, String currentUserId, TaskAssignReqDTO request);
     void startTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskActionReqDTO command);
     TaskCompleteRespDTO completeTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskCompleteReqDTO command);
+    void reviewGeneratedTask(Long conferenceId, Long taskId, String actor, boolean approve, String comment);
     void transferTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskActionReqDTO command);
     void rejectTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskActionReqDTO command);
     void cancelTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskActionReqDTO command);

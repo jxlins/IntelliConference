@@ -230,10 +230,12 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
         }
         memberRoles.requireMember(conferenceId, user);
         Long actor = parseLongSafely(user);
-        if (actor == null || (!actor.equals(task.getPrincipalUserId()) && !memberRoles.isOrganizer(conferenceId, user))) {
+        boolean reviewer = !writing && "PENDING_REVIEW".equals(task.getTaskStatus())
+                && memberRoles.hasRole(conferenceId, user, "GENERAL_CHAIR");
+        if (actor == null || (!reviewer && !actor.equals(task.getPrincipalUserId()) && !memberRoles.isOrganizer(conferenceId, user))) {
             throw new ClientException("仅负责人和会议组织者可以访问核对材料");
         }
-        if (writing && ("COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus()))) {
+        if (writing && ("PENDING_REVIEW".equals(task.getTaskStatus()) || "COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus()))) {
             throw new ClientException("任务已结束，不可修改核对材料");
         }
         return task;

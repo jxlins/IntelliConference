@@ -61,7 +61,7 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.math.BigDecimal;
-import java.math.RoundingMode;
+import com.jxl.ai.intelliconf.core.workflow.TaskGate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
@@ -80,6 +80,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     private static final long TASK_CACHE_TTL_MINUTES = 30L;
 
+    private final TaskGate taskGate;
     private final ConfTaskInstanceMapper taskMapper;
     private final ConfTaskMapper conferenceTaskMapper;
     private final ConfTaskDefMapper taskDefMapper;
@@ -212,7 +213,11 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (generatedTask != null) {
             requireConferenceTaskViewPermission(conferenceId, currentUserId);
             validateGeneratedTaskViewPermission(conferenceId, generatedTask, currentUserId);
-            return toGeneratedTaskResp(generatedTask);
+            var detail = toGeneratedTaskResp(generatedTask);
+            detail.setCanReview("PENDING_REVIEW".equals(generatedTask.getTaskStatus())
+                    && !java.util.Objects.equals(generatedTask.getCompletedBy(), parseLongSafely(currentUserId))
+                    && isReviewer(conferenceId, currentUserId));
+            return detail;
         }
         return toResp(requireVisibleTask(conferenceId, taskInstanceId, currentUserId));
     }
@@ -425,6 +430,38 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .stream().map(this::toLogResp).toList();
     }
 
+    private boolean isReviewer(Long conferenceId, String actor) {
+        return memberRoleService.isOrganizer(conferenceId, actor)
+                || memberRoleService.hasRole(conferenceId, actor, "GENERAL_CHAIR");
+    }
+
+    @Override
+    @Transactional
+    public void reviewGeneratedTask(Long conferenceId, Long taskId, String actor, boolean approve, String comment) {
+        requireConferenceTaskViewPermission(conferenceId, actor);
+        var task = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId, conferenceId).eq(ConfTaskDO::getId, taskId).last("for update"));
+        if (task == null) throw new ClientException("任务不存在");
+        var operator = parseLongSafely(actor);
+        TaskGate.checkReview(task, operator, isReviewer(conferenceId, actor), comment);
+        Date now = new Date();
+        if (approve) {
+            taskGate.check(task, now);
+            validateGeneratedTaskCompletionCondition(conferenceId, task, actor, null);
+        }
+        String state = approve ? "COMPLETED" : "REJECTED";
+        var patch = ConfTaskDO.builder().taskStatus(state).reviewedBy(operator)
+                .reviewedByName(resolveOperatorName()).reviewedAt(now).reviewComment(comment.trim())
+                .actualEndTime(approve ? now : null).updateUser(operator).updateTime(now).build();
+        if (conferenceTaskMapper.update(patch, Wrappers.lambdaUpdate(ConfTaskDO.class)
+                .eq(ConfTaskDO::getId, taskId).eq(ConfTaskDO::getConferenceId, conferenceId)
+                .eq(ConfTaskDO::getTaskStatus, "PENDING_REVIEW")) != 1) throw new ClientException("审核状态已变化");
+        writeGeneratedTaskLog(conferenceId, taskId, approve ? "APPROVE" : "REJECT",
+                "PENDING_REVIEW", state, comment.trim(), operator, resolveOperatorName(), now);
+        recalculateStageProgress(conferenceId, task.getStageId(), operator, now);
+        evictGeneratedTaskCacheAfterCommit(conferenceId);
+    }
+
     private TaskCompleteRespDTO completeGeneratedTask(Long conferenceId,
                                                       ConfTaskDO task,
                                                       String currentUserId,
@@ -432,6 +469,13 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         requireConferenceTaskViewPermission(conferenceId, currentUserId);
         validateGeneratedTaskCompletionPermission(conferenceId, task, currentUserId);
         validateGeneratedTaskStatus(task);
+        taskGate.check(task, new Date());
+        if (TaskGate.sendsMail(task)) throw new ClientException("发送任务由邮件计划按实际发送结果完成");
+        boolean pending = TaskGate.needsReview(task);
+        if (pending && (command == null || !StringUtils.hasText(command.getCompletionDesc()))) {
+            throw new ClientException("请填写提交说明");
+        }
+        String next = pending ? "PENDING_REVIEW" : "COMPLETED";
         validateGeneratedTaskCompletionCondition(conferenceId, task, currentUserId, command);
 
         String oldStatus = task.getTaskStatus();
@@ -439,7 +483,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         Long operatorId = parseLongSafely(currentUserId);
         String operatorName = resolveOperatorName();
         ConfTaskDO update = new ConfTaskDO();
-        update.setTaskStatus(ConferenceTaskConstant.TASK_STATUS_COMPLETED);
+        update.setTaskStatus(next);
         update.setCompletionDesc(command == null ? null : command.getCompletionDesc());
         update.setCompletionUrl(command == null ? null : command.getCompletionUrl());
         update.setCompletedBy(operatorId);
@@ -452,7 +496,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             update.setReviewComment(command.getCompletionDesc().trim());
         }
         update.setSubmittedAt(now);
-        update.setActualEndTime(now);
+        update.setActualEndTime(pending ? null : now);
         if (task.getActualStartTime() == null) {
             update.setActualStartTime(now);
             task.setActualStartTime(now);
@@ -460,38 +504,28 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         update.setUpdateUser(operatorId);
         update.setUpdateTime(now);
         int updatedRows = conferenceTaskMapper.update(update, Wrappers.lambdaUpdate(ConfTaskDO.class)
+                .set(pending, ConfTaskDO::getReviewComment, update.getReviewComment())
+                .set(pending, ConfTaskDO::getReviewedAt, update.getReviewedAt())
+                .set(pending, ConfTaskDO::getReviewedBy, update.getReviewedBy())
+                .set(pending, ConfTaskDO::getReviewedByName, update.getReviewedByName())
                 .eq(ConfTaskDO::getId, task.getId())
                 .eq(ConfTaskDO::getConferenceId, conferenceId));
         if (updatedRows < 1) {
             throw new ClientException("任务状态已变化，请刷新后重试");
         }
-        task.setTaskStatus(ConferenceTaskConstant.TASK_STATUS_COMPLETED);
+        task.setTaskStatus(next);
         task.setCompletionDesc(command == null ? null : command.getCompletionDesc());
         task.setCompletionUrl(command == null ? null : command.getCompletionUrl());
         task.setCompletedBy(operatorId);
         task.setCompletedByName(operatorName);
         task.setSubmittedAt(now);
-        task.setActualEndTime(now);
+        task.setActualEndTime(pending ? null : now);
         task.setUpdateUser(operatorId);
         task.setUpdateTime(now);
 
-        try {
-            writeGeneratedTaskLog(conferenceId, task.getId(), ConferenceTaskConstant.TASK_LOG_COMPLETE_TASK,
-                    oldStatus, ConferenceTaskConstant.TASK_STATUS_COMPLETED, command == null ? null : command.getCompletionDesc(),
-                    operatorId, operatorName, now);
-        } catch (Exception ex) {
-            log.warn("Write generated task completion log failed, conferenceId={}, taskId={}, message={}",
-                    conferenceId, task.getId(), ex.getMessage());
-        }
-
-        StageProgressResult progressResult;
-        try {
-            progressResult = recalculateStageProgress(conferenceId, task.getStageId(), operatorId, now);
-        } catch (Exception ex) {
-            log.warn("Recalculate stage progress failed after task completion, conferenceId={}, stageId={}, message={}",
-                    conferenceId, task.getStageId(), ex.getMessage());
-            progressResult = new StageProgressResult(BigDecimal.ZERO, Boolean.FALSE);
-        }
+        writeGeneratedTaskLog(conferenceId, task.getId(), pending ? "SUBMIT" : "COMPLETE_TASK",
+                oldStatus, next, task.getCompletionDesc(), operatorId, operatorName, now);
+        StageProgressResult progressResult = recalculateStageProgress(conferenceId, task.getStageId(), operatorId, now);
         evictGeneratedTaskCacheAfterCommit(conferenceId);
         return TaskCompleteRespDTO.builder()
                 .taskId(task.getId())
@@ -818,6 +852,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (currentUserIdValue != null && currentUserIdValue.equals(task.getPrincipalUserId())) {
             return;
         }
+        if ("PENDING_REVIEW".equals(task.getTaskStatus()) && isReviewer(conferenceId, currentUserId)) return;
         throw new ClientException("无权查看任务");
     }
 
@@ -1129,6 +1164,9 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .completedBy(task.getCompletedBy())
                 .completedByName(task.getCompletedByName())
                 .submittedAt(task.getSubmittedAt())
+                .requiresSubmission(TaskGate.needsReview(task))
+                .reviewComment(task.getReviewComment())
+                .reviewedByName(task.getReviewedByName())
                 .createdAt(task.getCreateTime())
                 .updatedAt(task.getUpdateTime())
                 .build();
@@ -1144,8 +1182,10 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (currentUserIdValue == null) {
             return List.of();
         }
+        boolean reviewer = isReviewer(conferenceId, currentUserId);
         return tasks.stream()
-                .filter(item -> currentUserIdValue.equals(item.getPrincipalUserId()))
+                .filter(item -> currentUserIdValue.equals(item.getPrincipalUserId())
+                        || (reviewer && "PENDING_REVIEW".equals(item.getTaskStatus())))
                 .toList();
     }
 

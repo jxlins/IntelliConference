@@ -31,6 +31,10 @@ public class ConferenceTaskRespDTO {
     private Integer sortOrder;
     private String completionDesc;
     private String completionUrl;
+    private String reviewComment;
+    private String reviewedByName;
+    private Boolean canReview;
+    private Boolean requiresSubmission;
     private Long completedBy;
     private String completedByName;
     @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")

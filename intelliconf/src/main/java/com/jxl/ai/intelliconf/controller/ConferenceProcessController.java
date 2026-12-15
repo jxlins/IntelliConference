@@ -169,6 +169,17 @@ public class ConferenceProcessController {
         return Results.success(conferenceTaskService.completeTask(conferenceId, taskInstanceId, currentUserId(), reqDTO));
     }
 
+    public record Review(Boolean approve, String comment) {}
+
+    @PostMapping("/api/conferences/{conferenceId}/tasks/{taskId}/review")
+    public Result<Void> review(@PathVariable Long conferenceId, @PathVariable Long taskId,
+                               @RequestBody Review decision) {
+        if (decision.approve() == null) throw new com.jxl.ai.intelliconf.common.convention.exception.ClientException("请选择审核结果");
+        conferenceTaskService.reviewGeneratedTask(conferenceId, taskId, currentUserId(),
+                decision.approve(), decision.comment());
+        return Results.success();
+    }
+
     @PostMapping("/api/conferences/{conferenceId}/tasks/{taskInstanceId}/transfer")
     public Result<Void> transferTask(@PathVariable Long conferenceId,
                                      @PathVariable Long taskInstanceId,

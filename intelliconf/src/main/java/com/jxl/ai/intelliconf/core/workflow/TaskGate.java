@@ -1,0 +1,72 @@
+package com.jxl.ai.intelliconf.core.workflow;
+
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
+import com.jxl.ai.intelliconf.dao.entity.ConfTaskDO;
+import com.jxl.ai.intelliconf.dao.entity.ConferenceMailAccountDO;
+import com.jxl.ai.intelliconf.dao.mapper.ConfTaskMapper;
+import com.jxl.ai.intelliconf.dao.mapper.ConferenceMailAccountMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.*;
+
+@Component
+@RequiredArgsConstructor
+public class TaskGate {
+    private final ConfTaskMapper tasks;
+    private final ConferenceMailAccountMapper accounts;
+
+    // Only hard prerequisites belong here. Stages may overlap.
+    private static final Map<String, String> PREVIOUS = Map.ofEntries(
+            Map.entry("REVIEW_CFP", "DRAFT_CFP"),
+            Map.entry("PUBLISH_CFP", "REVIEW_CFP"),
+            Map.entry("SEND_FIRST_CFP_EMAIL", "PUBLISH_CFP"),
+            Map.entry("ASSIGN_REVIEWERS", "CHECK_CONFLICTS_OF_INTEREST"),
+            Map.entry("SEND_REVIEW_INVITATIONS", "ASSIGN_REVIEWERS"),
+            Map.entry("RECORD_ACCEPTANCE_DECISIONS", "HOLD_DECISION_MEETING"),
+            Map.entry("PREPARE_DECISION_EMAILS", "RECORD_ACCEPTANCE_DECISIONS"),
+            Map.entry("SEND_DECISION_NOTICES", "PREPARE_DECISION_EMAILS"),
+            Map.entry("FINAL_READINESS_CHECK", "CONDUCT_SYSTEM_REHEARSAL"));
+
+    public static boolean sendsMail(ConfTaskDO task) {
+        return "EMAIL".equals(task.getTaskType()) && !"PREPARE_DECISION_EMAILS".equals(task.getTaskCode());
+    }
+
+    public static boolean needsReview(ConfTaskDO task) {
+        return Integer.valueOf(1).equals(task.getNeedReview()) && !sendsMail(task)
+                && !("SYSTEM_CHECK".equals(task.getCompletionType()) && EvidenceCheck.supports(task.getTaskCode()));
+    }
+
+    public void check(ConfTaskDO task, Date now) {
+        if (task.getPlannedStartTime() != null && now.before(task.getPlannedStartTime())) {
+            throw new ClientException("尚未到计划开始时间");
+        }
+        String previous = PREVIOUS.get(task.getTaskCode());
+        if (previous != null) {
+            var before = tasks.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
+                    .eq(ConfTaskDO::getConferenceId, task.getConferenceId()).eq(ConfTaskDO::getTaskCode, previous));
+            if (before == null || !"COMPLETED".equals(before.getTaskStatus())) {
+                throw new ClientException("请先完成前置任务：" + (before == null ? previous : before.getTaskName()));
+            }
+        }
+        if ("CONFIGURE_MAIL_ACCOUNT".equals(task.getTaskCode()) || sendsMail(task)) {
+            var account = accounts.selectOne(Wrappers.lambdaQuery(ConferenceMailAccountDO.class)
+                    .eq(ConferenceMailAccountDO::getConferenceId, task.getConferenceId()));
+            if (account == null || !Boolean.TRUE.equals(account.getEnabled())
+                    || !"SUCCESS".equals(account.getLastTestStatus())) {
+                throw new ClientException("请先启用会议邮箱并通过连接测试");
+            }
+        }
+    }
+
+    public static void checkReview(ConfTaskDO task, Long actor, boolean authorized, String reason) {
+        if (!"PENDING_REVIEW".equals(task.getTaskStatus()) || !needsReview(task)) {
+            throw new ClientException("任务不在待审核状态，请刷新");
+        }
+        if (!authorized || actor == null || actor.equals(task.getCompletedBy())) {
+            throw new ClientException("需由提交人以外的会议组织者或大会主席审核");
+        }
+        if (reason == null || reason.isBlank()) throw new ClientException("请填写审核意见");
+    }
+}
