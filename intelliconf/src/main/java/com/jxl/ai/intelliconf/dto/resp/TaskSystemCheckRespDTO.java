@@ -15,6 +15,10 @@ public class TaskSystemCheckRespDTO {
 
     private Boolean canComplete;
 
+    private Boolean evidenceRequired;
+
+    private Long evidenceId;
+
     private Integer requiredRoleCount;
 
     private Integer acceptedRequiredRoleCount;

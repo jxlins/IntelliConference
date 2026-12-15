@@ -8,4 +8,6 @@ public class TaskCompleteReqDTO {
     private String completionDesc;
 
     private String completionUrl;
+
+    private Long evidenceId;
 }

@@ -1,5 +1,7 @@
 package com.jxl.ai.intelliconf.service.impl;
 
+import com.jxl.ai.intelliconf.core.workflow.EvidenceCheck;
+import com.jxl.ai.intelliconf.service.ConferenceMemberRoleService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.biz.user.UserContext;
 import com.jxl.ai.intelliconf.common.constant.ConferenceTaskConstant;
@@ -41,6 +43,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttachmentService {
 
+    private final ConferenceMemberRoleService memberRoles;
     private final ConferenceMapper conferenceMapper;
     private final ConfTaskMapper taskMapper;
     private final ConfTaskAttachmentMapper taskAttachmentMapper;
@@ -52,8 +55,7 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
     @Transactional
     public TaskAttachmentRespDTO uploadAttachment(Long conferenceId, Long taskId, MultipartFile file, String currentUserId) {
         requireConference(conferenceId);
-        conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.COMMITTEE);
-        ConfTaskDO task = requireTask(conferenceId, taskId);
+        ConfTaskDO task = accessTask(conferenceId, taskId, currentUserId, true);
         if (file == null || file.isEmpty()) {
             throw new ClientException("Please upload a file");
         }
@@ -95,8 +97,7 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
     @Override
     public List<TaskAttachmentRespDTO> listAttachments(Long conferenceId, Long taskId, String currentUserId) {
         requireConference(conferenceId);
-        conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.COMMITTEE);
-        requireTask(conferenceId, taskId);
+        accessTask(conferenceId, taskId, currentUserId, false);
         return taskAttachmentMapper.selectList(Wrappers.lambdaQuery(ConfTaskAttachmentDO.class)
                         .eq(ConfTaskAttachmentDO::getConferenceId, conferenceId)
                         .eq(ConfTaskAttachmentDO::getTaskId, taskId)
@@ -111,8 +112,7 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
     @Transactional
     public void deleteAttachment(Long conferenceId, Long taskId, Long attachmentId, String currentUserId) {
         requireConference(conferenceId);
-        conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.COMMITTEE);
-        requireTask(conferenceId, taskId);
+        accessTask(conferenceId, taskId, currentUserId, true);
         ConfTaskAttachmentDO attachment = taskAttachmentMapper.selectOne(Wrappers.lambdaQuery(ConfTaskAttachmentDO.class)
                 .eq(ConfTaskAttachmentDO::getId, attachmentId)
                 .eq(ConfTaskAttachmentDO::getConferenceId, conferenceId)
@@ -220,22 +220,56 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
         return conference;
     }
 
-    private ConfTaskDO requireTask(Long conferenceId, Long taskId) {
+    private ConfTaskDO accessTask(Long conferenceId, Long taskId, String user, boolean writing) {
         ConfTaskDO task = taskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getId, taskId)
                 .eq(ConfTaskDO::getConferenceId, conferenceId)
-                .last("limit 1"));
+                .last(writing ? "limit 1 for update" : "limit 1"));
         if (task == null) {
             throw new ClientException("Task not found");
         }
+        if (!EvidenceCheck.supports(task.getTaskCode())) {
+            conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.COMMITTEE);
+        } else {
+            memberRoles.requireMember(conferenceId, user);
+            Long actor = parseLongSafely(user);
+            if (actor == null || (!actor.equals(task.getPrincipalUserId()) && !memberRoles.isOrganizer(conferenceId, user))) {
+                throw new ClientException("仅负责人和会议组织者可以访问核对材料");
+            }
+            if (writing && ("COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus()))) {
+                throw new ClientException("任务已结束，不可修改核对材料");
+            }
+        }
         return task;
+    }
+
+    @Override
+    public Path downloadEvidence(Long conferenceId, Long taskId, Long attachmentId, String user) {
+        requireConference(conferenceId);
+        ConfTaskDO task = accessTask(conferenceId, taskId, user, false);
+        if (!EvidenceCheck.supports(task.getTaskCode())) {
+            throw new ClientException("该任务不支持举证");
+        }
+        var file = taskAttachmentMapper.selectOne(Wrappers.lambdaQuery(ConfTaskAttachmentDO.class)
+                .eq(ConfTaskAttachmentDO::getConferenceId, conferenceId)
+                .eq(ConfTaskAttachmentDO::getTaskId, taskId)
+                .eq(ConfTaskAttachmentDO::getId, attachmentId));
+        if (file == null) throw new ClientException("未找到材料");
+        try {
+            Path folder = Paths.get("uploads", "task-attachments", conferenceId.toString(), taskId.toString()).toRealPath();
+            Path path = Path.of(file.getFileUrl()).toRealPath();
+            if (folder.equals(path.getParent()) && Files.isRegularFile(path)) return path;
+        } catch (IOException ex) {
+            throw new ClientException("材料不可读取");
+        }
+        throw new ClientException("材料路径无效");
     }
 
     private TaskAttachmentRespDTO toResp(ConfTaskAttachmentDO attachment) {
         return TaskAttachmentRespDTO.builder()
                 .attachmentId(attachment.getId())
                 .fileName(attachment.getFileName())
-                .fileUrl(attachment.getFileUrl())
+                .fileUrl(null)
                 .fileType(attachment.getFileType())
                 .fileSize(attachment.getFileSize())
                 .uploadedBy(attachment.getUploadedBy())

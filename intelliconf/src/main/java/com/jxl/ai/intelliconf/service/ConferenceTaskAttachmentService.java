@@ -11,5 +11,7 @@ public interface ConferenceTaskAttachmentService {
 
     List<TaskAttachmentRespDTO> listAttachments(Long conferenceId, Long taskId, String currentUserId);
 
+    java.nio.file.Path downloadEvidence(Long conferenceId, Long taskId, Long attachmentId, String user);
+
     void deleteAttachment(Long conferenceId, Long taskId, Long attachmentId, String currentUserId);
 }

@@ -2,6 +2,7 @@ package com.jxl.ai.intelliconf.service.impl;
 
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.TypeReference;
+import com.jxl.ai.intelliconf.core.workflow.EvidenceCheck;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.constant.ConferenceSetupConstant;
 import com.jxl.ai.intelliconf.common.constant.ConferenceTaskConstant;
@@ -224,7 +225,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (!ConferenceTaskConstant.COMPLETION_TYPE_SYSTEM_CHECK.equals(resolveCompletionType(task))) {
             throw new ClientException("This task does not support system check");
         }
-        return buildSystemCheckResp(task);
+        return buildSystemCheckResp(task, currentUserId);
     }
 
     @Override
@@ -315,7 +316,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         ConfTaskDO generatedTask = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getId, taskInstanceId)
                 .eq(ConfTaskDO::getConferenceId, conferenceId)
-                .last("limit 1"));
+                .last("limit 1 for update"));
         if (generatedTask != null) {
             return completeGeneratedTask(conferenceId, generatedTask, currentUserId, command);
         }
@@ -404,10 +405,14 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                                                       ConfTaskDO task,
                                                       String currentUserId,
                                                       TaskCompleteReqDTO command) {
-        requireConferenceForGeneratedTasks(conferenceId);
+        if (EvidenceCheck.supports(task.getTaskCode())) {
+            requireConferenceTaskViewPermission(conferenceId, currentUserId);
+        } else {
+            requireConferenceForGeneratedTasks(conferenceId);
+        }
         validateGeneratedTaskCompletionPermission(conferenceId, task, currentUserId);
         validateGeneratedTaskStatus(task);
-        validateGeneratedTaskCompletionCondition(conferenceId, task);
+        validateGeneratedTaskCompletionCondition(conferenceId, task, currentUserId, command);
 
         String oldStatus = task.getTaskStatus();
         Date now = new Date();
@@ -419,6 +424,13 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         update.setCompletionUrl(command == null ? null : command.getCompletionUrl());
         update.setCompletedBy(operatorId);
         update.setCompletedByName(operatorName);
+        if (EvidenceCheck.supports(task.getTaskCode()) && Integer.valueOf(1).equals(task.getNeedReview())
+                && ConferenceTaskConstant.COMPLETION_TYPE_SYSTEM_CHECK.equals(resolveCompletionType(task))) {
+            update.setReviewedBy(operatorId);
+            update.setReviewedByName(operatorName);
+            update.setReviewedAt(now);
+            update.setReviewComment(command.getCompletionDesc().trim());
+        }
         update.setSubmittedAt(now);
         update.setActualEndTime(now);
         if (task.getActualStartTime() == null) {
@@ -431,7 +443,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .eq(ConfTaskDO::getId, task.getId())
                 .eq(ConfTaskDO::getConferenceId, conferenceId));
         if (updatedRows < 1) {
-            throw new ClientException("Failed to update task completion status");
+            throw new ClientException("任务状态已变化，请刷新后重试");
         }
         task.setTaskStatus(ConferenceTaskConstant.TASK_STATUS_COMPLETED);
         task.setCompletionDesc(command == null ? null : command.getCompletionDesc());
@@ -824,7 +836,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         }
     }
 
-    private void validateGeneratedTaskCompletionCondition(Long conferenceId, ConfTaskDO task) {
+    private void validateGeneratedTaskCompletionCondition(Long conferenceId, ConfTaskDO task,
+                                                          String currentUserId, TaskCompleteReqDTO command) {
         String completionType = resolveCompletionType(task);
         if (ConferenceTaskConstant.COMPLETION_TYPE_MANUAL_CONFIRM.equals(completionType)) {
             return;
@@ -853,9 +866,17 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             return;
         }
         if (ConferenceTaskConstant.COMPLETION_TYPE_SYSTEM_CHECK.equals(completionType)) {
-            TaskSystemCheckRespDTO systemCheck = buildSystemCheckResp(task);
+            TaskSystemCheckRespDTO systemCheck = buildSystemCheckResp(task, currentUserId);
             if (!Boolean.TRUE.equals(systemCheck.getCanComplete())) {
                 throw new ClientException(systemCheck.getMessage());
+            }
+            if (Boolean.TRUE.equals(systemCheck.getEvidenceRequired())) {
+                if (command == null || !StringUtils.hasText(command.getCompletionDesc())) {
+                    throw new ClientException("请填写人工核对结论");
+                }
+                if (!systemCheck.getEvidenceId().equals(command.getEvidenceId())) {
+                    throw new ClientException("证明材料已变化，请重新核对");
+                }
             }
             return;
         }
@@ -868,9 +889,22 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 : ConferenceTaskConstant.COMPLETION_TYPE_MANUAL_CONFIRM;
     }
 
-    private TaskSystemCheckRespDTO buildSystemCheckResp(ConfTaskDO task) {
+    private TaskSystemCheckRespDTO buildSystemCheckResp(ConfTaskDO task, String currentUserId) {
         if (!ConferenceTaskConstant.TASK_CODE_CONFIRM_CONFERENCE_COMMITTEE.equals(task.getTaskCode())) {
-            throw new ClientException("Unsupported system check task: " + task.getTaskCode());
+            Long conferenceId = task.getConferenceId();
+            ConfTaskAttachmentDO latest = taskAttachmentMapper.selectOne(Wrappers.lambdaQuery(ConfTaskAttachmentDO.class)
+                    .eq(ConfTaskAttachmentDO::getConferenceId, conferenceId)
+                    .eq(ConfTaskAttachmentDO::getTaskId, task.getId())
+                    .orderByDesc(ConfTaskAttachmentDO::getId).last("limit 1"));
+            long unfinished = EvidenceCheck.CLOSE.equals(task.getTaskCode())
+                    ? conferenceTaskMapper.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
+                    .eq(ConfTaskDO::getConferenceId, conferenceId)
+                    .ne(ConfTaskDO::getId, task.getId())
+                    .eq(ConfTaskDO::getIsCore, 1)
+                    .notIn(ConfTaskDO::getTaskStatus, ConferenceTaskConstant.TASK_STATUS_COMPLETED,
+                            ConferenceTaskConstant.TASK_STATUS_CANCELLED)) : 0;
+            return EvidenceCheck.evaluate(task, latest, parseLongSafely(currentUserId),
+                    memberRoleService.isOrganizer(conferenceId, currentUserId), unfinished);
         }
         List<ConfCommitteeRoleDefDO> requiredRoles = committeeRoleDefMapper.selectList(Wrappers.lambdaQuery(ConfCommitteeRoleDefDO.class)
                 .eq(ConfCommitteeRoleDefDO::getStatus, 1)
@@ -896,7 +930,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .toList();
         int requiredRoleCount = roleMap.size();
         int acceptedRequiredRoleCount = requiredRoleCount - missingRoles.size();
-        boolean canComplete = missingRoles.isEmpty();
+        boolean canComplete = requiredRoleCount > 0 && missingRoles.isEmpty();
         return TaskSystemCheckRespDTO.builder()
                 .taskCode(task.getTaskCode())
                 .checkType(resolveCompletionType(task))
@@ -905,8 +939,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .acceptedRequiredRoleCount(acceptedRequiredRoleCount)
                 .missingRequiredRoles(missingRoles)
                 .message(canComplete
-                        ? "Committee setup requirements are satisfied"
-                        : "Still missing required committee roles, task cannot be completed yet")
+                        ? "必需委员会角色已就位"
+                        : requiredRoleCount == 0 ? "未配置必需角色，请先配置" : "仍有必需角色未就位")
                 .build();
     }
 

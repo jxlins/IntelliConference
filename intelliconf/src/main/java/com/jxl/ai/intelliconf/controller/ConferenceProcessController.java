@@ -1,6 +1,9 @@
 package com.jxl.ai.intelliconf.controller;
 
 import com.jxl.ai.intelliconf.common.biz.user.UserContext;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
 import com.jxl.ai.intelliconf.common.convention.result.Result;
 import com.jxl.ai.intelliconf.common.convention.result.Results;
 import com.jxl.ai.intelliconf.dao.entity.ConfMilestoneDO;
@@ -132,6 +135,15 @@ public class ConferenceProcessController {
     public Result<List<TaskAttachmentRespDTO>> listAttachments(@PathVariable Long conferenceId,
                                                                @PathVariable Long taskInstanceId) {
         return Results.success(conferenceTaskAttachmentService.listAttachments(conferenceId, taskInstanceId, currentUserId()));
+    }
+
+    @GetMapping("/api/conferences/{conferenceId}/tasks/{taskInstanceId}/attachments/{attachmentId}/evidence")
+    public ResponseEntity<FileSystemResource> downloadEvidence(@PathVariable Long conferenceId,
+            @PathVariable Long taskInstanceId, @PathVariable Long attachmentId) {
+        var path = conferenceTaskAttachmentService.downloadEvidence(conferenceId, taskInstanceId, attachmentId, currentUserId());
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .header("Content-Disposition", "attachment").header("Cache-Control", "no-store")
+                .body(new FileSystemResource(path));
     }
 
     @DeleteMapping("/api/conferences/{conferenceId}/tasks/{taskInstanceId}/attachments/{attachmentId}")

@@ -63,7 +63,7 @@ interface TaskInfo {
 interface TaskAttachment {
   attachmentId: number
   fileName: string
-  fileUrl: string
+  fileUrl?: string | null
   fileType?: string
   fileSize?: number
   uploadedBy?: number
@@ -98,6 +98,8 @@ interface TaskAssigneeCandidate {
 interface TaskSystemCheck {
   taskCode: string
   checkType: string
+  evidenceRequired?: boolean
+  evidenceId?: number
   canComplete: boolean
   requiredRoleCount: number
   acceptedRequiredRoleCount: number
@@ -438,11 +440,29 @@ async function uploadTaskAttachment(options: UploadRequestOptions) {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
     ElMessage.success('Attachment uploaded')
-    await loadTaskAttachments()
+    await Promise.all([loadTaskAttachments(), loadTaskSystemCheck()])
   } catch (error: any) {
     ElMessage.error(error.response?.data?.message || 'Failed to upload attachment')
   } finally {
     attachmentLoading.value = false
+  }
+}
+
+async function downloadEvidence(file: TaskAttachment) {
+  if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
+  try {
+    const response = await http.get(
+      `/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/attachments/${file.attachmentId}/evidence`,
+      { responseType: 'blob' },
+    )
+    if (response.data.type !== 'application/octet-stream') throw new Error()
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(response.data)
+    link.download = file.fileName
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  } catch {
+    ElMessage.error('无法下载核对材料，请检查权限和文件是否存在')
   }
 }
 
@@ -451,7 +471,7 @@ async function deleteTaskAttachment(attachmentId: number) {
   try {
     await http.delete(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/attachments/${attachmentId}`)
     ElMessage.success('Attachment removed')
-    await loadTaskAttachments()
+    await Promise.all([loadTaskAttachments(), loadTaskSystemCheck()])
   } catch (error: any) {
     ElMessage.error(error.response?.data?.message || 'Failed to remove attachment')
   }
@@ -462,6 +482,7 @@ async function completeCurrentTask() {
   completingTask.value = true
   try {
     const response = await http.post(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/complete`, {
+      evidenceId: taskSystemCheck.value?.evidenceId,
       completionDesc: completionDesc.value,
       completionUrl: completionUrl.value,
     })
@@ -551,7 +572,13 @@ const canCompleteTask = computed(() => {
     }
     return taskAttachments.value.length > 0
   }
-  if (activeTask.value.completionType === 'SYSTEM_CHECK') return taskSystemCheck.value?.canComplete === true
+  if (activeTask.value.completionType === 'SYSTEM_CHECK') {
+    const check = taskSystemCheck.value
+    return check?.canComplete === true && (!check.evidenceRequired || (
+      !!completionDesc.value.trim() && !attachmentLoading.value &&
+      taskAttachments.value.some(item => item.attachmentId === check.evidenceId)
+    ))
+  }
   return true
 })
 
@@ -788,10 +815,10 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             </el-button>
           </div>
 
-          <div v-if="activeTask.completionType === 'FILE_UPLOAD'" class="drawer-block">
+          <div v-if="activeTask.completionType === 'FILE_UPLOAD' || taskSystemCheck?.evidenceRequired" class="drawer-block">
             <div class="block-head">
               <h3>任务附件</h3>
-              <el-upload :http-request="uploadTaskAttachment" :show-file-list="false">
+              <el-upload v-if="isOpen(activeTask)" :http-request="uploadTaskAttachment" :show-file-list="false">
                 <el-button type="primary" :loading="attachmentLoading">上传文件</el-button>
               </el-upload>
             </div>
@@ -800,6 +827,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
                 <div class="attachment-main">
                   <div class="attachment-title-row">
                     <strong>{{ attachment.fileName }}</strong>
+                    <el-tag v-if="taskSystemCheck?.evidenceId === attachment.attachmentId">当前核对材料</el-tag>
+                    <el-button v-if="taskSystemCheck?.evidenceRequired" text type="primary" @click="downloadEvidence(attachment)">下载核对</el-button>
                     <el-tag
                       v-if="attachment.processStatus"
                       size="small"
@@ -819,7 +848,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
                   </div>
                   <p v-if="attachment.processMessage" class="attachment-message">{{ attachment.processMessage }}</p>
                 </div>
-                <el-button text type="danger" @click="deleteTaskAttachment(attachment.attachmentId)">删除</el-button>
+                <el-button v-if="isOpen(activeTask)" text type="danger" @click="deleteTaskAttachment(attachment.attachmentId)">删除</el-button>
               </div>
             </div>
             <el-empty v-else description="尚未上传附件" />
@@ -832,7 +861,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             </div>
             <div v-if="taskSystemCheck" class="system-check">
               <p>{{ taskSystemCheck.message }}</p>
-              <div class="drawer-grid">
+              <div v-if="taskSystemCheck.requiredRoleCount != null" class="drawer-grid">
                 <span>必需角色：{{ taskSystemCheck.requiredRoleCount }}</span>
                 <span>已就位角色：{{ taskSystemCheck.acceptedRequiredRoleCount }}</span>
               </div>
@@ -847,7 +876,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
 
           <div class="drawer-block">
             <h3>完成记录</h3>
-            <el-input v-model="completionDesc" type="textarea" :rows="4" placeholder="填写完成说明，便于组织者追踪" />
+            <el-input v-model="completionDesc" type="textarea" :rows="4" :placeholder="taskSystemCheck?.evidenceRequired ? '请填写人工核对结论（必填）' : '填写完成说明，便于组织者追踪'" />
             <el-input v-model="completionUrl" class="completion-url" placeholder="相关链接（可选）" />
           </div>
 
