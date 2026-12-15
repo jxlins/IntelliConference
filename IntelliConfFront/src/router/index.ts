@@ -19,6 +19,7 @@ const conferenceScoped = { requiresAuth: true, requiresConference: true, confere
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/papers', name: 'PaperLedger', component: () => import('../core/data/PaperLedgerView.vue'), meta: conferenceScoped },
     { path: '/author-discovery', name: 'AuthorDiscovery', component: () => import('../views/AuthorDiscoveryView.vue'), meta: conferenceScoped },
     {
       path: '/',

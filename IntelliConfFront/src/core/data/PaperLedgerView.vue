@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import http from '../../utils/http'
+import { getConferenceId } from '../../router/navigation'
+
+interface Paper { number: string; title: string; decision: string; authors: string[] }
+interface Change { paper: Paper; status: string }
+const route = useRoute()
+const base = computed(() => `/api/conferences/${getConferenceId(route.query)}/papers`)
+const papers = ref<Paper[]>([])
+const text = ref('')
+const preview = ref<Change[]>([])
+const busy = ref(false)
+const problem = ref('')
+const ready = computed(() => preview.value.some(c => c.status === '新增') &&
+  preview.value.every(c => ['新增', '已存在'].includes(c.status)))
+const decisions: Record<string, string> = { PENDING: '待决议', ACCEPTED: '录用', REJECTED: '拒稿', WITHDRAWN: '撤稿' }
+
+function rows(): Paper[] {
+  const lines = text.value.split(/\r?\n/).filter(line => line.trim())
+  if (!lines.length || lines.length > 500) throw new Error('每批请提供 1 至 500 篇论文')
+  return lines.map((line, index) => {
+    const fields = line.split('\t').map(s => s.trim())
+    const [number, title, decision, emails] = fields
+    if (fields.length !== 4 || !number || !title || !decision || !Object.keys(decisions).includes(decision) || !emails) {
+      throw new Error(`第 ${index + 1} 行缺少列或状态不正确，请按示例检查`)
+    }
+    return { number, title, decision, authors: emails.split(/[;；]/).map(s => s.trim()) }
+  })
+}
+
+let latest = 0
+async function request(action: 'list' | 'preview' | 'confirm') {
+  const id = ++latest
+  const url = base.value
+  busy.value = true
+  problem.value = ''
+  try {
+    if (action !== 'list') {
+      const { data } = await http.post(url + '/' + action, { rows: rows() })
+      if (id !== latest) return
+      if (data.code !== '0') throw new Error(data.message || '请检查编号、状态与邮箱格式')
+      if (action === 'preview') {
+        preview.value = data.data
+        return
+      }
+      text.value = ''
+      preview.value = []
+      ElMessage.success('导入成功')
+    }
+    const { data } = await http.get(url)
+    if (id !== latest) return
+    if (data.code !== '0') throw new Error(data.message || '无法获取论文')
+    papers.value = data.data
+  } catch (e: any) {
+    if (id === latest) {
+      preview.value = []
+      problem.value = e.response?.data?.message || e.message || '请求失败'
+    }
+  } finally {
+    if (id === latest) busy.value = false
+  }
+}
+watch(base, () => {
+  papers.value = []
+  text.value = ''
+  preview.value = []
+  void request('list')
+}, { immediate: true })
+</script>
+
+<template>
+  <main class="ledger">
+    <h1>论文与作者</h1>
+    <el-card shadow="never">
+      <h2>从电子表格粘贴</h2>
+      <p>每篇一行，不含表头。按编号、标题、状态、作者邮箱的顺序复制四列。同稿作者按署名顺序用分号分隔，邮箱须已加入本会议。</p>
+      <p>状态可填 PENDING、ACCEPTED、REJECTED 或 WITHDRAWN。已有编号如有变更，整批暂停写入。</p>
+      <el-input v-model="text" type="textarea" :rows="4" :disabled="busy"
+        placeholder="A-01    Example Paper    ACCEPTED    a@example.org;b@example.org" @input="preview = []" />
+      <div class="actions">
+        <el-button :disabled="busy || !text.trim()" @click="request('preview')">预览差异</el-button>
+        <el-button type="primary" :disabled="busy || !ready" @click="request('confirm')">确认导入</el-button>
+      </div>
+      <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
+      <el-table v-if="preview.length" :data="preview" max-height="330">
+        <el-table-column prop="paper.number" label="编号" width="120" />
+        <el-table-column prop="paper.title" label="标题" />
+        <el-table-column prop="status" label="核对结果" />
+      </el-table>
+    </el-card>
+    <h2>本会议论文 · {{ papers.length }} 篇</h2>
+    <el-table :data="papers" stripe empty-text="暂无论文">
+      <el-table-column prop="number" label="编号" width="120" />
+      <el-table-column prop="title" label="论文标题" min-width="200" />
+      <el-table-column label="状态" width="110"><template #default="{ row }">{{ decisions[row.decision] }}</template></el-table-column>
+      <el-table-column label="作者邮箱（按署名排序）" min-width="220">
+        <template #default="{ row }">{{ row.authors.join('、') }}</template>
+      </el-table-column>
+    </el-table>
+  </main>
+</template>
+
+<style scoped>
+.ledger { max-width: 1120px; margin: 32px auto; padding: 0 20px; color: #16324d; }
+h1 { font-size: 26px; }
+h2 { font-size: 18px; margin: 24px 0 12px; }
+.el-card h2 { margin-top: 0; }
+p { color: #52667c; line-height: 1.65; font-size: 14px; }
+.actions { margin: 16px 0; }
+</style>

@@ -40,11 +40,12 @@ const navigationGroups: NavigationGroup[] = [
     ],
   },
   {
-    label: '人员中心',
+    label: '会议数据',
     icon: UserFilled,
     defaultName: 'ConferenceUsers',
     items: [
       { name: 'ConferenceUsers', label: '参会者与委员会' },
+      { name: 'PaperLedger', label: '论文与作者' },
       { name: 'AuthorDiscovery', label: '潜在投稿者发现' },
     ],
   },
