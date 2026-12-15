@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
+import com.jxl.ai.intelliconf.core.workflow.StageRules;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -104,14 +104,9 @@ public class ConferenceWorkflowScheduler {
         for (ConfStageDO stage : stages) {
             List<ConfTaskDO> tasks = taskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
                     .eq(ConfTaskDO::getStageId, stage.getId()));
-            int total = tasks.size();
-            long completed = tasks.stream()
-                    .filter(task -> List.of("COMPLETED", "CANCELLED").contains(task.getTaskStatus()))
-                    .count();
-            BigDecimal progress = total == 0
-                    ? BigDecimal.ZERO
-                    : BigDecimal.valueOf(completed * 100D / total).setScale(2, RoundingMode.HALF_UP);
-            String nextStatus = resolveStageStatus(stage, total, completed, now);
+            var summary = StageRules.evaluate(tasks, stage.getPlannedStartTime(), stage.getPlannedEndTime(), now);
+            BigDecimal progress = summary.progress();
+            String nextStatus = summary.status();
             boolean changed = !Objects.equals(stage.getStageStatus(), nextStatus)
                     || stage.getProgress() == null
                     || stage.getProgress().compareTo(progress) != 0;
@@ -133,22 +128,6 @@ public class ConferenceWorkflowScheduler {
             changedConferenceIds.add(stage.getConferenceId());
         }
         return changedConferenceIds;
-    }
-
-    private String resolveStageStatus(ConfStageDO stage, int total, long completed, Date now) {
-        if (total > 0 && completed == total) {
-            return "COMPLETED";
-        }
-        if (stage.getPlannedStartTime() != null && now.before(stage.getPlannedStartTime())) {
-            return "PLANNED";
-        }
-        if (stage.getPlannedEndTime() != null && now.after(stage.getPlannedEndTime())) {
-            return "DELAYED";
-        }
-        if (stage.getPlannedStartTime() != null && !now.before(stage.getPlannedStartTime())) {
-            return "IN_PROGRESS";
-        }
-        return stage.getStageStatus();
     }
 
     private void evictConferenceCache(Long conferenceId) {

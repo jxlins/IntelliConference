@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, Tickets, User, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
-import http from '../utils/http'
+import http from '../core/workflowHttp'
 import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
@@ -491,6 +491,7 @@ async function completeCurrentTask() {
       completionUrl: completionUrl.value,
     })
     const result = response.data?.data
+    if (!result) throw new Error('未收到任务办理结果')
     if (result) {
       tasks.value = tasks.value.map(item => {
         if (item.taskId !== activeTask.value?.taskId) {
@@ -523,7 +524,7 @@ async function completeCurrentTask() {
         )
       }
     }
-    ElMessage.success('Task completed')
+    ElMessage.success('任务已完成')
     await loadGeneratedTasks()
     taskDrawerVisible.value = false
   } catch (error: any) {

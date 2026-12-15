@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { ArrowLeft, Refresh, Check } from '@element-plus/icons-vue'
-import http from '../utils/http'
+import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 interface StageItem {
@@ -141,6 +141,13 @@ async function saveImportantDates() {
       const payload = Object.fromEntries(
         Object.entries(dateForm).map(([key, value]) => [key, normalizeDateTime(String(value))])
       )
+      if (setupStatus.value.stagesGenerated) {
+        const approved = await ElMessageBox.confirm(
+          '保存后重新计算七阶段及未完成任务时间，替换手动调整的阶段区间。已完成、待审核任务和负责人保留。',
+          '确认调整会议日程', { confirmButtonText: '调整日程', cancelButtonText: '取消' },
+        ).catch(() => false)
+        if (!approved) return
+      }
       await http.put(`/api/intelli-conf/v1/conference/${conferenceKey.value}/important-dates`, payload)
       ElMessage.success('关键日期已保存')
       await loadSetupStatus()
@@ -300,7 +307,7 @@ onMounted(loadSetupStatus)
       <el-table :data="stages" border stripe>
         <el-table-column label="顺序" width="100">
           <template #default="{ row }">
-            <el-input-number v-model="row.stageOrder" :min="1" :max="99" controls-position="right" />
+            <el-input-number v-model="row.stageOrder" disabled controls-position="right" />
           </template>
         </el-table-column>
         <el-table-column prop="stageCode" label="阶段编码" min-width="190" />

@@ -87,6 +87,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
     private final MailSendTaskMapper mailSendTaskMapper;
     private final MailSendLogMapper mailSendLogMapper;
     private final ConferenceMailAccountMapper conferenceMailAccountMapper;
+    private final org.springframework.beans.factory.ObjectProvider<com.jxl.ai.intelliconf.service.ConferenceStageService> stageProvider;
     private final ConferenceTaskService conferenceTaskService;
     private final StringRedisTemplate stringRedisTemplate;
 
@@ -211,12 +212,21 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         update.setEarlyBirdRegistration(requestParam.getEarlyBirdRegistration());
         update.setConferenceStartDate(requestParam.getConferenceStartDate());
         update.setConferenceEndDate(requestParam.getConferenceEndDate());
-        update.setSetupStatus(ConferenceSetupConstant.DATES_COMPLETED);
+        boolean hasPlan = ConferenceSetupConstant.TASK_GENERATED.equals(conference.getSetupStatus())
+                || ConferenceSetupConstant.STAGE_GENERATED.equals(conference.getSetupStatus());
+        if (!hasPlan) update.setSetupStatus(ConferenceSetupConstant.DATES_COMPLETED);
         LambdaUpdateWrapper<ConferenceDO> updateWrapper = Wrappers.lambdaUpdate(ConferenceDO.class)
                 .eq(ConferenceDO::getId, conference.getId())
                 .eq(ConferenceDO::getDelFlag, 0);
         if (baseMapper.update(update, updateWrapper) < 1) {
             throw new ServiceException("Failed to update conference important dates");
+        }
+        if (hasPlan) {
+            var stages = stageProvider.getObject();
+            var plan = stages.generateStagePreview(conferenceKey).stream()
+                    .map(item -> BeanUtil.toBean(item, com.jxl.ai.intelliconf.dto.req.ConferenceStageGenerateReqDTO.class))
+                    .toList();
+            stages.confirmGenerateStages(conferenceKey, plan);
         }
         evictStageCacheAfterCommit(conference.getId());
         conferenceTaskService.evictGeneratedTaskCacheAfterCommit(conference.getId());
@@ -314,6 +324,9 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         }
         if (!requestParam.getCameraReadySubmission().before(requestParam.getConferenceStartDate())) {
             throw new ClientException("Camera-ready Submission must be earlier than Conference Start Date");
+        }
+        if (requestParam.getEarlyBirdRegistration().before(requestParam.getNotificationOfAcceptance())) {
+            throw new ClientException("早鸟截止不得早于录用通知");
         }
         if (requestParam.getEarlyBirdRegistration().after(requestParam.getConferenceStartDate())) {
             throw new ClientException("Early-bird Registration must be no later than Conference Start Date");

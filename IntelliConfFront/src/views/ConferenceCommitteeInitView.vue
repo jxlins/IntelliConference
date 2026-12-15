@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
-import http from '../utils/http'
+import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 interface ConferenceInfo {

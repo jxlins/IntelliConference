@@ -3,6 +3,7 @@ package com.jxl.ai.intelliconf.service.impl;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.TypeReference;
 import com.jxl.ai.intelliconf.core.workflow.EvidenceCheck;
+import com.jxl.ai.intelliconf.core.workflow.StageRules;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.constant.ConferenceSetupConstant;
 import com.jxl.ai.intelliconf.common.constant.ConferenceTaskConstant;
@@ -146,7 +147,9 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         conferenceMapper.update(updateConference, Wrappers.lambdaUpdate(ConferenceDO.class)
                 .eq(ConferenceDO::getId, conferenceId));
 
-        syncAutoInProgressTasks(conferenceId, stages, now);
+        for (ConfStageDO stage : stages) {
+            recalculateStageProgress(conferenceId, stage.getId(), operatorId, now);
+        }
         List<ConferenceTaskRespDTO> result = listGeneratedTasksByConference(conferenceId, stages);
         evictGeneratedTaskCacheAfterCommit(conferenceId);
         log.info("Conference task generation completed, conferenceId={}, inserted={}, updated={}, returned={}",
@@ -158,10 +161,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     public List<ConferenceTaskRespDTO> listGeneratedTasksForConference(Long conferenceId, String currentUserId) {
         requireConferenceTaskViewPermission(conferenceId, currentUserId);
         List<ConfStageDO> stages = loadConferenceStages(conferenceId);
-        boolean statusChanged = syncAutoInProgressTasks(conferenceId, stages, new Date());
-        if (statusChanged) {
-            evictGeneratedTaskCache(conferenceId);
-        } else if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
+        if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
             List<ConferenceTaskRespDTO> cachedTasks = getGeneratedTasksFromCache(conferenceId);
             if (cachedTasks != null) {
                 return cachedTasks;
@@ -533,6 +533,9 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         }
 
         ConfTaskDO update = new ConfTaskDO();
+        if (Set.of("COMPLETED", "CANCELLED", "PENDING_REVIEW").contains(existing.getTaskStatus())) return false;
+        update.setTaskStatus(plannedTime[0].after(now) ? "NOT_STARTED" : "IN_PROGRESS");
+        update.setRiskLevel(plannedTime[1].before(now) ? "OVERDUE" : "NORMAL");
         update.setStageId(stage.getId());
         update.setTaskDefId(taskDef.getId());
         update.setStageCode(stage.getStageCode());
@@ -686,27 +689,6 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         return "NOT_STARTED";
     }
 
-    private boolean syncAutoInProgressTasks(Long conferenceId, List<ConfStageDO> stages, Date now) {
-        List<ConfTaskDO> dueTasks = conferenceTaskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
-                .eq(ConfTaskDO::getConferenceId, conferenceId)
-                .eq(ConfTaskDO::getTaskStatus, "NOT_STARTED")
-                .le(ConfTaskDO::getPlannedStartTime, now));
-        boolean changed = false;
-        for (ConfTaskDO task : dueTasks) {
-            task.setTaskStatus("IN_PROGRESS");
-            if (task.getActualStartTime() == null) {
-                task.setActualStartTime(now);
-            }
-            if (task.getPlannedEndTime() != null && now.after(task.getPlannedEndTime())) {
-                task.setRiskLevel("OVERDUE");
-            }
-            task.setUpdateTime(now);
-            conferenceTaskMapper.updateById(task);
-            changed = true;
-        }
-        return changed;
-    }
-
     private List<ConferenceTaskRespDTO> getGeneratedTasksFromCache(Long conferenceId) {
         String cacheKey = buildGeneratedTaskCacheKey(conferenceId);
         try {
@@ -738,7 +720,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     private void evictGeneratedTaskCache(Long conferenceId) {
         try {
-            stringRedisTemplate.delete(buildGeneratedTaskCacheKey(conferenceId));
+            stringRedisTemplate.delete(List.of(buildGeneratedTaskCacheKey(conferenceId), RedisCacheConstant.CONFERENCE_STAGE_LIST_KEY + conferenceId));
         } catch (Exception ex) {
             log.warn("Delete conference task cache failed, conferenceId={}, message={}", conferenceId, ex.getMessage());
         }
@@ -768,7 +750,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                     conference.getId(), taskDef.getTaskCode(), stage.getStageCode());
             return new Date[]{stageStart, stageEnd};
         }
-        return new Date[]{plannedStart, plannedEnd};
+        return new Date[]{StageRules.clamp(plannedStart, stageStart, stageEnd), StageRules.clamp(plannedEnd, stageStart, stageEnd)};
     }
 
     private Date resolveBaseTime(ConferenceDO conference, ConfStageDO stage, String offsetBase) {
@@ -948,23 +930,19 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         List<ConfTaskDO> tasks = conferenceTaskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId, conferenceId)
                 .eq(ConfTaskDO::getStageId, stageId));
-        long effectiveTaskCount = tasks.stream()
-                .filter(item -> !ConferenceTaskConstant.TASK_STATUS_CANCELLED.equals(item.getTaskStatus()))
-                .count();
-        long completedTaskCount = tasks.stream()
-                .filter(item -> ConferenceTaskConstant.TASK_STATUS_COMPLETED.equals(item.getTaskStatus()))
-                .count();
-        BigDecimal progress = effectiveTaskCount == 0
-                ? BigDecimal.ZERO
-                : BigDecimal.valueOf(completedTaskCount)
-                .multiply(BigDecimal.valueOf(100))
-                .divide(BigDecimal.valueOf(effectiveTaskCount), 2, RoundingMode.HALF_UP);
+        ConfStageDO stage = stageMapper.selectById(stageId);
+        var summary = StageRules.evaluate(tasks, stage.getPlannedStartTime(), stage.getPlannedEndTime(), now);
+        BigDecimal progress = summary.progress();
         boolean coreTasksCompleted = tasks.stream()
                 .filter(item -> defaultFlag(item.getIsCore()) == 1)
                 .filter(item -> !ConferenceTaskConstant.TASK_STATUS_CANCELLED.equals(item.getTaskStatus()))
                 .allMatch(item -> ConferenceTaskConstant.TASK_STATUS_COMPLETED.equals(item.getTaskStatus()));
         ConfStageDO update = new ConfStageDO();
         update.setProgress(progress);
+        update.setStageStatus(summary.status());
+        update.setIsCurrent("IN_PROGRESS".equals(summary.status()) ? 1 : 0);
+        if ("COMPLETED".equals(summary.status()) && stage.getActualEndTime() == null) update.setActualEndTime(now);
+        if ("IN_PROGRESS".equals(summary.status()) && stage.getActualStartTime() == null) update.setActualStartTime(now);
         update.setUpdateTime(now);
         stageMapper.update(update, Wrappers.lambdaUpdate(ConfStageDO.class)
                 .eq(ConfStageDO::getId, stageId)

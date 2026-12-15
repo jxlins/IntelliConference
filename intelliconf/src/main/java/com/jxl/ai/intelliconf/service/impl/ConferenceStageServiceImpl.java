@@ -20,6 +20,7 @@ import com.jxl.ai.intelliconf.dto.resp.ConferenceStageRespDTO;
 import com.jxl.ai.intelliconf.enums.ConferenceRole;
 import com.jxl.ai.intelliconf.service.ConferencePermissionService;
 import com.jxl.ai.intelliconf.service.ConferenceService;
+import com.jxl.ai.intelliconf.service.ConferenceMemberRoleService;
 import com.jxl.ai.intelliconf.service.ConferenceStageService;
 import com.jxl.ai.intelliconf.service.ConferenceTaskService;
 import lombok.RequiredArgsConstructor;
@@ -56,6 +57,7 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
     private static final int REQUIRED_STAGE_COUNT = 7;
     private static final long STAGE_CACHE_TTL_MINUTES = 30L;
 
+    private final ConferenceMemberRoleService memberRoles;
     private final ConferenceService conferenceService;
     private final ConferencePermissionService conferencePermissionService;
     private final ConferenceMapper conferenceMapper;
@@ -111,6 +113,9 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
                 savedStages.add(stage);
             } else {
                 stage.setId(existing.getId());
+                stage.setProgress(existing.getProgress());
+                stage.setStageStatus(existing.getStageStatus());
+                stage.setIsCurrent(existing.getIsCurrent());
                 LambdaUpdateWrapper<ConfStageDO> updateWrapper = Wrappers.lambdaUpdate(ConfStageDO.class)
                         .eq(ConfStageDO::getConferenceId, conference.getId())
                         .eq(ConfStageDO::getStageCode, item.getStageCode());
@@ -120,6 +125,10 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
         }
 
         ConferenceDO update = new ConferenceDO();
+        if (ConferenceSetupConstant.TASK_GENERATED.equals(conference.getSetupStatus())) {
+            conferenceTaskService.generateTasksForConference(conference.getId(), UserContext.getUserId());
+            return listFreshStages(conference.getId());
+        }
         update.setSetupStatus(ConferenceSetupConstant.STAGE_GENERATED);
         conferenceMapper.update(update, Wrappers.lambdaUpdate(ConferenceDO.class)
                 .eq(ConferenceDO::getId, conference.getId()));
@@ -136,20 +145,22 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
     @Override
     public List<ConferenceStageRespDTO> listStages(String conferenceKey) {
         ConferenceDO conference = conferenceService.resolveConference(conferenceKey);
-        conferencePermissionService.requireAtLeastRole(conference.getId(), ConferenceRole.COMMITTEE);
+        memberRoles.requireMember(conference.getId(), UserContext.getUserId());
         List<ConferenceStageRespDTO> cachedStages = getStagesFromCache(conference.getId());
         if (cachedStages != null) {
             return cachedStages;
         }
 
-        List<ConferenceStageRespDTO> stages = confStageMapper.selectList(Wrappers.lambdaQuery(ConfStageDO.class)
-                        .eq(ConfStageDO::getConferenceId, conference.getId())
-                        .orderByAsc(ConfStageDO::getStageOrder))
-                .stream()
-                .map(this::toResp)
-                .toList();
+        var stages = listFreshStages(conference.getId());
         putStagesToCache(conference.getId(), stages);
         return stages;
+    }
+
+    private List<ConferenceStageRespDTO> listFreshStages(Long conferenceId) {
+        return confStageMapper.selectList(Wrappers.lambdaQuery(ConfStageDO.class)
+                        .eq(ConfStageDO::getConferenceId, conferenceId)
+                        .orderByAsc(ConfStageDO::getStageOrder))
+                .stream().map(this::toResp).toList();
     }
 
     private ConferenceDO prepareConference(String conferenceKey) {
@@ -187,16 +198,18 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
         Date end = conference.getConferenceEndDate();
 
         Map<String, Date[]> periods = new HashMap<>();
+        if (created.after(paperDeadline)) created = paperDeadline;
         Date startupEndCandidate = plusDays(created, 7);
         Date paperPreviousDay = plusDays(paperDeadline, -1);
         Date startupEnd = startupEndCandidate.before(paperPreviousDay) ? startupEndCandidate : paperPreviousDay;
+        if (startupEnd.before(created)) startupEnd = created;
         periods.put("CONFERENCE_STARTUP", new Date[]{created, startupEnd});
-        periods.put("CALL_FOR_PAPERS", new Date[]{plusDays(startupEnd, 1), paperDeadline});
-        periods.put("REVIEW", new Date[]{plusDays(paperDeadline, 1), notification});
+        periods.put("CALL_FOR_PAPERS", new Date[]{startupEnd, paperDeadline});
+        periods.put("REVIEW", new Date[]{paperDeadline, notification});
         periods.put("REGISTRATION", new Date[]{notification, earlyBird});
-        periods.put("CONFERENCE_PREPARATION", new Date[]{notification, plusDays(start, -1)});
+        periods.put("CONFERENCE_PREPARATION", new Date[]{notification, start});
         periods.put("CONFERENCE_DAYS", new Date[]{start, end});
-        periods.put("POST_CONFERENCE", new Date[]{plusDays(end, 1), plusDays(end, 60)});
+        periods.put("POST_CONFERENCE", new Date[]{end, plusDays(end, 60)});
 
         return definitions.stream()
                 .map(definition -> {
@@ -239,7 +252,7 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
             if (!stageCodes.add(item.getStageCode())) {
                 throw new ClientException("Duplicate stage code: " + item.getStageCode());
             }
-            if (item.getStageOrder() == null || !orders.add(item.getStageOrder())) {
+            if (!definition.getStageOrder().equals(item.getStageOrder()) || !orders.add(item.getStageOrder())) {
                 throw new ClientException("Stage order must be present and unique");
             }
             if (item.getPlannedStartTime() == null || item.getPlannedEndTime() == null) {
@@ -248,6 +261,14 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
             if (item.getPlannedStartTime().after(item.getPlannedEndTime())) {
                 throw new ClientException("Stage planned start time cannot be later than end time");
             }
+        }
+        var plan = requestParam.stream().collect(Collectors.toMap(ConferenceStageGenerateReqDTO::getStageCode, Function.identity()));
+        Date opening = plan.get("CONFERENCE_DAYS").getPlannedStartTime();
+        if (plan.get("REVIEW").getPlannedStartTime().before(plan.get("CALL_FOR_PAPERS").getPlannedEndTime())
+                || plan.get("POST_CONFERENCE").getPlannedStartTime().before(plan.get("CONFERENCE_DAYS").getPlannedEndTime())
+                || plan.get("CONFERENCE_PREPARATION").getPlannedEndTime().after(opening)
+                || plan.get("REGISTRATION").getPlannedEndTime().after(opening)) {
+            throw new ClientException("请检查投稿、审稿、注册、筹备和会议起止时间的先后关系");
         }
     }
 
