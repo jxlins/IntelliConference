@@ -95,6 +95,12 @@ const router = createRouter({
       meta: { requiresAuth: true, conferenceNav: true }
     },
     {
+      path: '/invitation-gateway',
+      name: 'InvitationGateway',
+      component: () => import('../views/InvitationGatewayView.vue'),
+      meta: conferenceScoped,
+    },
+    {
       path: '/invitation-letter',
       name: 'InvitationLetter',
       component: InvitationLetterView,

@@ -18,6 +18,7 @@ IntelliConfFront/*.tsbuildinfo
 IntelliConfFront/.eslintcache
 
 # Backend build/runtime output
+/target/
 intelliconf/target/
 intelliconf/.m2/
 intelliconf/uploads/
@@ -31,8 +32,42 @@ deploy/.env
 deploy/app/
 deploy/frontend/
 deploy/data/
-# IEIR invitation service runtime
-services/ieir-invitation/__pycache__/
-services/ieir-invitation/tests/__pycache__/
-services/ieir-invitation/*.sqlite3
-services/ieir-invitation/.venv/
+
+# Local archives, editor assistants and research
+/.local/
+/output/
+/tmp/
+/docs/archive/
+/.workbuddy/
+/intelliconf/.agents/
+/intelliconf/skills-lock.json
+/intelliconf/*论文稿.md
+/tools/electronic-seal/target/
+
+# Private configuration and service data
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+__pycache__/
+*.pyc
+.venv/
+*.sqlite*
+*.db
+*.pid
+/services/ieir-invitation/assets/
+/services/ieir-invitation/**/*.xlsx
+/services/ieir-invitation/**/*.pdf
+/services/ieir-invitation/**/*.docx
+/services/invitation/reference/
+/services/invitation/qa/
+/services/invitation/dist/
+
+/services/invitation/**/*.xlsx
+/services/invitation/**/*.docx
+/services/invitation/**/*.pdf
+!/services/invitation/papers-example.xlsx
+!/services/invitation/sample-template.docx
+!/services/invitation/sample-template.pdf

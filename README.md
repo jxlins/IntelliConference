@@ -1,17 +1,47 @@
-# IntelliConf
+# IntelliConf 国际会议辅助系统
 
-IntelliConf is a conference management system with a Spring Boot backend and a Vue 3 frontend. It covers conference setup, milestones, participant/member management, committee invitations, task workflows, mail configuration, and potential author discovery.
+面向会议组织者，提供建会、里程碑、委员会、成员、任务和邮件管理。独立服务支持邀请函、参会证明与论文集下载。
 
-## Project Layout
+## 目录结构
 
 ```text
-.
-|-- intelliconf/        # Spring Boot backend, nested Git repository
-|-- IntelliConfFront/   # Vue 3 + Vite frontend
-`-- *.md               # Local notes
+IntelliConference/
+├── IntelliConfFront/            Vue 3 + TypeScript 前端
+│   └── src/                     页面、组件、路由与接口
+├── intelliconf/                 Spring Boot 主后端
+│   ├── src/main/java/           业务模块与 API
+│   ├── src/main/resources/      配置、SQL 与 MyBatis 映射
+│   ├── src/test/                后端测试
+│   ├── docs/                    任务流程与网关说明
+│   └── tools/                   工作流验证工具
+├── services/
+│   ├── invitation/              通用邀请函服务
+│   └── ieir-invitation/         IEIR 作者服务、证书与论文集
+├── tools/electronic-seal/       独立电子印章工具
+├── deploy/                      Compose、Nginx、systemd、迁移和备份
+└── docs/                        开发计划与操作指南
 ```
 
-The backend is stored as a nested Git repository. Commit backend changes inside `intelliconf/` first, then commit the updated `intelliconf` pointer in the root repository.
+## 开发入口
+
+- [开发进度与后续方案](docs/开发进度与后续方案.md) · [七阶段流程](intelliconf/docs/CONFERENCE_WORKFLOW.md) · [人员导入](docs/PARTICIPANT_IMPORT.md)
+- [通用邀请函](services/invitation/README.md)由[官网网关](intelliconf/docs/INVITATION_API.md)调用，默认端口 8766。
+- [IEIR 作者服务](services/ieir-invitation/README.md)由 Nginx 转发，systemd 使用端口 18766。两个服务使用独立数据库。
+- [印章工具](tools/electronic-seal/README.md) · [数据库迁移](deploy/migrations/README.md) · [备份与恢复](deploy/backup/README.md)
+
+## 版本管理与验证
+
+整个项目共用一个 Git 仓库。提交源码、依赖清单、锁文件、测试、虚构样例、数据库结构与运维脚本。密钥、真实名单、签章模板、运行库、论文、交付包、构建产物和本地开发记录留在仓库外。
+
+升级旧部署前先备份 IEIR 的 assets 和运行库。新部署按服务说明单独提供模板和名单。测试使用虚构数据和通用示例模板。
+
+| 工作目录 | 验证命令 |
+| --- | --- |
+| IntelliConfFront | `npm ci` 后执行 `npm run build` |
+| intelliconf | `mvn test` |
+| services/invitation | `python -m unittest discover` |
+| services/ieir-invitation | `python -m unittest discover -s tests` |
+| tools/electronic-seal | `mvn package` |
 
 ## Backend
 
@@ -75,7 +105,7 @@ Run frontend:
 
 ```bash
 cd IntelliConfFront
-npm install
+npm ci
 npm run dev
 ```
 
@@ -130,22 +160,3 @@ More tool documentation:
 ```text
 docs/tools/potential-author-discovery.md
 ```
-
-## Git Hygiene
-
-Do not commit local caches, build output, uploaded runtime files, or temporary backend copies. These are ignored:
-
-```text
-intelliconf/.m2/
-intelliconf/target/
-intelliconf/uploads/
-IntelliConfFront/node_modules/
-IntelliConfFront/dist/
-backend/
-backend.zip
-```
-
-## Notes
-
-- `application.yml` currently contains environment-specific database and Redis settings. For deployment, prefer overriding these with environment-specific configuration.
-- The author discovery crawler respects robots.txt and does not bypass login pages, captchas, paywalls, or anti-crawling mechanisms.

@@ -77,3 +77,14 @@ deepseek:
   timeout-seconds: 30
   max-tokens: 1024
   temperature: 0.7
+
+# 邀请函微服务网关。会议官网只访问本系统的 /api/public/invitations/** 接口。
+invitation:
+  gateway:
+    base-url: ${INVITATION_SERVICE_URL:http://127.0.0.1:8766}
+    admin-url: ${INVITATION_ADMIN_URL:http://127.0.0.1:8766}
+    public-api-base-url: ${INVITATION_PUBLIC_API_BASE_URL:}
+    connect-timeout-ms: ${INVITATION_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: ${INVITATION_READ_TIMEOUT_MS:120000}
+    max-requests-per-minute: ${INVITATION_RATE_LIMIT:20}
+    allowed-origin-patterns: ${INVITATION_ALLOWED_ORIGINS:*}

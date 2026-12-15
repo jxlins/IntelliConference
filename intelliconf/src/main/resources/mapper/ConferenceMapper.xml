@@ -35,7 +35,17 @@
         FROM conferences c
         LEFT JOIN location l ON c.id = l.confer_id
         WHERE c.del_flag = 0
-          AND (c.create_user = #{createUser} OR c.create_user = #{creatorUsername})
+          AND (
+            c.create_user = #{createUser}
+            OR c.create_user = #{creatorUsername}
+            OR (#{createUser} IS NOT NULL AND EXISTS (
+                SELECT 1
+                FROM conf_member_role cmr
+                WHERE cmr.conference_id = c.id
+                  AND cmr.user_id = #{createUser}
+                  AND cmr.member_status = 'ACTIVE'
+            ))
+          )
         ORDER BY c.end_time DESC
     </select>
 </mapper>

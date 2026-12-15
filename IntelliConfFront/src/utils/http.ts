@@ -32,9 +32,10 @@ http.interceptors.response.use(
   },
   async (error) => {
     // Token 过期检测：401 或者返回"用户 Token 错误"
-    const isTokenError = error.response?.status === 401 || 
+    const isPublicInvitationRequest = String(error.config?.url || '').includes('/api/public/invitations/')
+    const isTokenError = !isPublicInvitationRequest && (error.response?.status === 401 ||
                         error.response?.data?.message?.includes('用户 Token 错误') ||
-                        error.response?.data?.message?.includes('Token')
+                        error.response?.data?.message?.includes('Token'))
     
     if (isTokenError) {
       // 清除本地存储

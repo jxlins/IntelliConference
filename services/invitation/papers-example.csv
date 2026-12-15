@@ -1,0 +1,4 @@
+conference_id,paper_number,paper_title,decision_status,author_name,affiliation
+1,DEMO-101,人工智能辅助的学术会议管理研究,ACCEPTED,王小明,示例大学
+1,DEMO-101,人工智能辅助的学术会议管理研究,ACCEPTED,李小红,示例研究院
+1,DEMO-102,多模态会议服务系统设计,REJECTED,赵六,示例大学

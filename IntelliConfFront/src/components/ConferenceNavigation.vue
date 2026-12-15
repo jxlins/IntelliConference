@@ -69,6 +69,7 @@ const navigationGroups: NavigationGroup[] = [
     icon: Tickets,
     defaultName: 'InvitationLetter',
     items: [
+      { name: 'InvitationGateway', label: '官网邀请函接口' },
       { name: 'InvitationLetter', label: '作者邀请函' },
       { name: 'CertificateDownload', label: '参会证明' },
       { name: 'Proceedings', label: '会议论文集' },

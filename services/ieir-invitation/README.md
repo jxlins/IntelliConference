@@ -7,6 +7,8 @@ certificate release ledger. The Vue application provides stable public routes:
 
 ## Data
 
+Supply the following private assets locally before using setup_ieir2026.py. Tests generate a fictional roster.
+
 - `assets/invitation_template.docx`: current IEIR 2026 template.
 - `assets/accepted_authors.xlsx`: original deployment seed (78 papers / 210
   authors), **not the later Invitation Letter List**. Do not use the seed to

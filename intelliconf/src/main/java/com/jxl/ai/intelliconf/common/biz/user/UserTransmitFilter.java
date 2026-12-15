@@ -43,6 +43,10 @@ public class UserTransmitFilter implements Filter {
             filterChain.doFilter(servletRequest, servletResponse);
             return;
         }
+        if (requestURI != null && requestURI.startsWith("/api/public/invitations/")) {
+            filterChain.doFilter(servletRequest, servletResponse);
+            return;
+        }
         if (requestURI != null && requestURI.startsWith("/api/committee-invitations/token/")) {
             String method = httpServletRequest.getMethod();
             if (Objects.equals(method, "GET") || requestURI.endsWith("/decline")) {

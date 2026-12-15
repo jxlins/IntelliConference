@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>会议邀请函生成器</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f3f6fa;color:#17283e;font:15px/1.6 system-ui,sans-serif}
+    header{background:#153c55;color:white;padding:26px max(24px,calc((100vw - 1280px)/2))}
+    header h1{margin:0;font-size:26px}header p{margin:6px 0;color:#d0e3ed}
+    main{max-width:1280px;margin:24px auto;padding:0 20px;display:grid;grid-template-columns:1fr 1fr;gap:24px}
+    section{background:white;border:1px solid #dce4ec;border-radius:12px;padding:24px}h2{font-size:20px;margin:0 0 18px}
+    label{display:block;margin-top:12px}input,select{width:100%;padding:10px;border:1px solid #b9c7d4;border-radius:6px;font:inherit}
+    button,a.button{display:inline-block;border:0;border-radius:6px;background:#176b78;color:white;padding:10px 16px;font:inherit;cursor:pointer;text-decoration:none;margin-top:14px}
+    a.secondary,button.secondary{background:#eaf0f5;color:#244d62}button:disabled{opacity:.45;cursor:default}
+    .hint{font-size:13px;color:#556779}.row{display:flex;gap:12px}.row>*{flex:1}
+    #status{max-width:1240px;margin:16px auto;padding:12px 20px;background:#e7eff5;border-radius:6px;white-space:pre-wrap}
+    #status.error{background:#fff0ed;color:#9c3224}.template-box{background:#f5f8fb;border:1px dashed #b9c7d4;border-radius:8px;padding:16px;margin-top:20px}
+    .template-box label{margin-top:0}#template-name{overflow-wrap:anywhere;font-weight:600}.tokens{line-height:2.2}
+    code{background:#e7eef3;padding:2px 5px;border-radius:3px;font-size:13px}
+    iframe{width:100%;height:560px;border:1px solid #dce4ec;margin-top:18px;background:white}
+    .result{display:block;padding:12px;border:1px solid #ccd7df;border-radius:6px}.result input{width:auto;margin-right:10px}
+    #empty-preview{padding:48px 20px;text-align:center;border:1px dashed #ccd7df;border-radius:8px;margin-top:20px;color:#667889}
+    [hidden]{display:none!important}@media(max-width:850px){main{grid-template-columns:1fr}.row{display:block}}
+  </style>
+</head>
+<body>
+<header><h1>会议邀请函生成器</h1><p>输入姓名与论文编号 → 核验论文录用状态 → 下载 PDF 邀请函</p></header>
+<div id="status" role="status" aria-live="polite">请先保存 Word 模板。演示录用论文：李四 / AI-001；未录用示例：张三 / AI-003。</div>
+<main>
+  <section>
+    <h2>01 · 组织者设置</h2>
+    <label>当前会议<select id="conference"></select></label><button id="new" class="secondary">新建会议</button>
+    <label>会议名称<input id="name" maxlength="500"></label>
+    <div class="row"><label>会议时间<input id="event_date" maxlength="500"></label><label>会议地点<input id="location" maxlength="500"></label></div>
+    <label>组织者<input id="organizer" maxlength="500"></label>
+    <div class="template-box">
+      <label>上传 Word 或 PDF 邀请函模板<input type="file" id="file" accept=".docx,.pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf"></label>
+      <p id="template-name">尚未上传模板</p>
+      <p class="hint">支持 .docx 或 .pdf，最大10MB。Word 支持自动换行；普通 PDF 是固定版式，需要为姓名和文章标题预留足够空间，也支持同名 PDF 表单字段。</p>
+      <a class="button secondary" href="/api/sample-template" download="邀请函示例模板.docx">下载 Word 示例模板</a>
+      <a class="button secondary" href="/api/sample-template.pdf" download="邀请函示例模板.pdf">下载 PDF 示例模板</a>
+      <button class="secondary" id="use-sample-word">使用 Word 示例</button>
+      <button class="secondary" id="use-sample-pdf">使用 PDF 示例</button>
+    </div>
+    <p class="hint tokens">在 Word 中把姓名和论文位置写成 <code>{{姓名}}</code>、<code>{{文章标题}}</code>（必填）。你提供的 <code>[People]</code> 和 <code>[Paper Title / Paper ID]</code> 模板也可直接上传，保存时会自动转换。论文编号只用于查询，不会写入邀请函。<br>
+      还可使用 <code>{{会议名称}}</code> <code>{{会议时间}}</code> <code>{{会议地点}}</code> <code>{{组织者}}</code> <code>{{生成日期}}</code>。</p>
+    <button id="save">保存会议与邀请函模板</button>
+    <div class="template-box">
+      <label>导入人员与论文Excel<input type="file" id="excel-file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"></label>
+      <p id="excel-name">尚未选择Excel</p>
+      <p class="hint">Excel需包含论文编号、论文名称、录用状态、作者姓名；作者机构可选。默认覆盖当前会议已有论文数据。</p>
+      <a class="button secondary" href="/api/sample-data.xlsx" download="论文录用数据模板.xlsx">下载 Excel 模板</a>
+      <button id="import-excel" disabled>覆盖导入当前会议</button>
+    </div>
+    <div class="template-box">
+      <label>管理员密钥<input id="admin-key" type="password" placeholder="远程部署时填写 X-Admin-Key"></label>
+      <label>公开接口密钥<input id="public-key" type="password" placeholder="页面测试使用 X-Invitation-Key"></label>
+      <p class="hint">密钥仅保存在当前浏览器会话。远程官网应在请求头中发送公开接口密钥。</p>
+    </div>
+    <p id="engine" class="hint"></p>
+  </section>
+  <section>
+    <h2>02 · 参与者生成</h2>
+    <label>参与者姓名<input id="participant" placeholder="请输入数据库中的完整姓名" maxlength="100" autocomplete="name"></label>
+    <label>论文编号<input id="paper-number" placeholder="例如：AI-001" maxlength="100" autocomplete="off"></label>
+    <button id="search">检查录用状态</button>
+    <p class="hint">系统将同时核对当前会议、作者姓名、论文编号和录用状态。只有已录用论文可以生成邀请函。</p>
+    <div id="results"></div>
+    <button id="generate" disabled>生成 PDF 邀请函</button>
+    <a id="download" class="button" hidden>下载 PDF 邀请函</a>
+    <a id="open-pdf" class="button secondary" target="_blank" rel="noopener" hidden>打开 PDF</a>
+    <p class="hint" id="pdf-help" hidden>下载文件为 PDF，可直接保存。若下方预览不可用，请点击“下载 PDF 邀请函”。</p>
+    <div id="empty-preview">生成后在此预览 PDF 邀请函</div>
+    <iframe id="preview" title="PDF 邀请函预览" hidden></iframe>
+  </section>
+</main>
+<script>
+  const $ = id => document.getElementById(id);
+  const metadata = ['name', 'event_date', 'location', 'organizer'];
+  let conferences = [], eligiblePaper = null, blobUrl = null, revision = 0, uploadRevision = 0, upload = null, excelUpload = null, uploading = false, generating = false;
+  function status(text, error = false) { $('status').textContent = text; $('status').classList.toggle('error', error); }
+  async function request(url, data, access = '') {
+    const headers = {'Content-Type':'application/json'};
+    if (access === 'admin' && $('admin-key').value) headers['X-Admin-Key'] = $('admin-key').value;
+    if (access === 'public' && $('public-key').value) headers['X-Invitation-Key'] = $('public-key').value;
+    const response = await fetch(url, data ? {method:'POST', headers, body:JSON.stringify(data)} : {});
+    if (!response.ok) { const body = await response.json(); throw Error(body.error || '请求失败'); }
+    return response;
+  }
+  async function api(url, data, access = '') { return (await request(url, data, access)).json(); }
+  function clearDocument() {
+    $('preview').removeAttribute('src'); $('preview').hidden = true;
+    for (const id of ['download', 'open-pdf']) { $(id).hidden = true; $(id).removeAttribute('href'); }
+    $('pdf-help').hidden = true; $('empty-preview').hidden = false;
+    if (blobUrl) URL.revokeObjectURL(blobUrl); blobUrl = null;
+  }
+  function reset() {
+    revision++; eligiblePaper = null; $('results').replaceChildren(); $('generate').disabled = true; clearDocument();
+  }
+  function fill() {
+    reset(); uploadRevision++; upload = null; uploading = false; $('file').value = '';
+    const conference = conferences.find(c => c.id === Number($('conference').value));
+    for (const key of metadata) $(key).value = conference?.[key] || '';
+    $('template-name').textContent = conference?.template_filename ? `已保存：${conference.template_filename}（${conference.template_type || 'DOCX'}）` : '尚未上传模板';
+  }
+  async function refresh(id) {
+    conferences = await api('/api/conferences'); $('conference').replaceChildren(new Option('新建会议', ''));
+    for (const c of conferences) $('conference').add(new Option(c.name, c.id));
+    $('conference').value = id || conferences[0]?.id || ''; fill();
+  }
+  function action(id, fn) {
+    $(id).onclick = async () => {
+      $(id).disabled = true;
+      try { await fn(); } catch (e) { status(e.message, true); }
+      finally {
+        if (id === 'generate') $(id).disabled = !eligiblePaper || generating;
+        else if (id === 'import-excel') $(id).disabled = !excelUpload;
+        else $(id).disabled = false;
+      }
+    };
+  }
+  function encodeFile(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader(); reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = () => reject(Error('无法读取文件，请重新选择。')); reader.readAsDataURL(file);
+    });
+  }
+  async function chooseFile(file) {
+    reset(); upload = null; const version = ++uploadRevision;
+    if (!file) { uploading = false; return; }
+    uploading = true;
+    $('template-name').textContent = '正在读取：' + file.name;
+    try {
+      if (!/\.(docx|pdf)$/i.test(file.name) || file.size > 10 * 1024 * 1024 || !file.size)
+        throw Error('请上传不超过10MB的 .docx 或 .pdf 文件；旧版 .doc 请先另存为 .docx。');
+      const encoded = await encodeFile(file);
+      if (version !== uploadRevision) return;
+      upload = {template_filename:file.name, template_base64:encoded};
+      $('template-name').textContent = '待保存：' + file.name; status('模板已读取，请点击“保存会议与邀请函模板”。');
+    } catch (e) { if (version === uploadRevision) { $('template-name').textContent = '文件未上传，请重新选择'; status(e.message, true); } }
+    finally { if (version === uploadRevision) uploading = false; }
+  }
+  $('conference').onchange = fill;
+  $('new').onclick = () => { $('conference').value = ''; fill(); };
+  $('participant').oninput = reset;
+  $('paper-number').oninput = reset;
+  for (const key of metadata) $(key).oninput = () => { reset(); status('会议资料已修改，请保存后生成。'); };
+  $('file').onchange = () => chooseFile($('file').files[0]);
+  $('admin-key').value = sessionStorage.getItem('invitationAdminKey') || '';
+  $('public-key').value = sessionStorage.getItem('invitationPublicKey') || '';
+  $('admin-key').oninput = () => sessionStorage.setItem('invitationAdminKey', $('admin-key').value);
+  $('public-key').oninput = () => sessionStorage.setItem('invitationPublicKey', $('public-key').value);
+  $('excel-file').onchange = async () => {
+    excelUpload = null; $('import-excel').disabled = true;
+    try {
+      const file = $('excel-file').files[0]; if (!file) return;
+      if (!file.name.toLowerCase().endsWith('.xlsx') || !file.size || file.size > 10 * 1024 * 1024)
+        throw Error('请选择不超过10MB的 .xlsx 文件。');
+      $('excel-name').textContent = '正在读取：' + file.name;
+      excelUpload = {filename:file.name, excel_base64:await encodeFile(file)};
+      $('excel-name').textContent = '待导入：' + file.name; $('import-excel').disabled = false;
+    } catch (e) { $('excel-name').textContent = 'Excel读取失败'; status(e.message, true); }
+  };
+  async function useSample(url, filename) {
+    const version = revision;
+    const response = await request(url); const blob = await response.blob();
+    if (version === revision) await chooseFile(new File([blob], filename));
+  }
+  action('use-sample-word', () => useSample('/api/sample-template', '邀请函示例模板.docx'));
+  action('use-sample-pdf', () => useSample('/api/sample-template.pdf', '邀请函示例模板.pdf'));
+  action('save', async () => {
+    if (uploading) throw Error('模板正在读取，请稍候。');
+    const data = {id:Number($('conference').value) || null, ...upload};
+    for (const key of metadata) data[key] = $(key).value;
+    const version = revision; const result = await api('/api/conferences', data, 'admin');
+    if (version !== revision) { status('会议已保存；页面内容已变化，请重新选择该会议查看。'); return; }
+    await refresh(result.id); status('会议与邀请函模板已保存，可以检索论文并生成 PDF。');
+  });
+  action('import-excel', async () => {
+    const cid = saved();
+    if (!excelUpload) throw Error('请先选择Excel文件。');
+    const result = await api('/api/import-excel', {conference_id:cid, ...excelUpload, replace_existing:true}, 'admin');
+    status(`Excel导入完成：${result.paper_count} 篇论文，${result.author_count} 条作者记录。`);
+    excelUpload = null; $('excel-file').value = ''; $('excel-name').textContent = '尚未选择Excel';
+  });
+  function saved() {
+    const c = conferences.find(c => c.id === Number($('conference').value));
+    if (!c) throw Error('请先保存会议及邀请函模板。');
+    if (upload || uploading || metadata.some(key => $(key).value !== c[key])) throw Error('请先保存修改后的会议资料与模板。');
+    if (!c.template_filename) throw Error('请先上传 Word 或 PDF 模板并保存，也可以使用示例模板。');
+    return c.id;
+  }
+  action('search', async () => {
+    reset(); const cid = saved(), version = revision;
+    const result = await api('/api/eligibility', {conference_id:cid, name:$('participant').value.trim(), paper_number:$('paper-number').value.trim()}, 'public');
+    if (version !== revision) return;
+    if (!result.eligible) {
+      status('未找到与姓名、论文编号匹配的已录用论文，请核对信息或联系组委会。', true);
+      return;
+    }
+    eligiblePaper = result;
+    const card = document.createElement('div'); card.className = 'result';
+    card.append(document.createTextNode(`已录用 · ${result.paper_number} · ${result.paper_title}`));
+    $('results').append(card); $('generate').disabled = false;
+    status('论文录用状态核验通过，可以生成 PDF 邀请函。');
+  });
+  action('generate', async () => {
+    const cid = saved(), version = revision;
+    generating = true; $('generate').textContent = '正在生成 PDF…'; clearDocument(); status('正在填写 Word 模板并导出 PDF，请稍候…');
+    try {
+      const response = await request('/api/generate', {conference_id:cid, name:$('participant').value.trim(), paper_number:$('paper-number').value.trim()}, 'public');
+      if (!response.headers.get('Content-Type')?.startsWith('application/pdf')) throw Error('未收到 PDF 文件，请重试。');
+      const blob = await response.blob(); if (version !== revision) return;
+      blobUrl = URL.createObjectURL(blob); $('preview').src = blobUrl; $('preview').hidden = false;
+      $('empty-preview').hidden = true; $('pdf-help').hidden = false;
+      for (const id of ['download', 'open-pdf']) { $(id).href = blobUrl; $(id).hidden = false; }
+      $('download').download = `会议邀请函_${eligiblePaper.paper_number}.pdf`; status('PDF 邀请函已生成，点击“下载 PDF 邀请函”即可保存。');
+    } finally { generating = false; $('generate').textContent = '生成 PDF 邀请函'; }
+  });
+  refresh().catch(e => status(e.message, true));
+  api('/api/health').then(h => { $('engine').textContent = h.pdf_available ? 'Word 转 PDF 工具已就绪；PDF 模板可直接生成' : 'PDF 模板可直接生成；Word 模板需要安装 Word 或 LibreOffice。'; }).catch(() => {});
+</script>
+</body></html>

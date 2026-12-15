@@ -1,4 +1,5 @@
 import tempfile
+from openpyxl import Workbook
 import unittest
 from pathlib import Path
 import sys
@@ -14,8 +15,15 @@ class InvitationServiceTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp.name) / 'invitation.sqlite3'
-        prepared, _ = setup_ieir2026.prepare_template(ROOT / 'assets' / 'invitation_template.docx')
-        excel_data, row_count = setup_ieir2026.build_normalized_excel(ROOT / 'assets' / 'accepted_authors.xlsx')
+        prepared, _ = setup_ieir2026.prepare_template(ROOT.parent / 'invitation' / 'sample-template.docx')
+        roster = self.db_path.with_suffix('.xlsx')
+        book = Workbook()
+        book.active.append(['作者名字', '作者单位', '论文ID', '论文名字'])
+        for i in range(210):
+            number = str(i % 78 + 1)
+            book.active.append([f'Author {i}', 'Example University', number, f'Paper {number}'])
+        book.save(roster)
+        excel_data, row_count = setup_ieir2026.build_normalized_excel(roster)
         self.assertEqual(row_count, 210)
         with setup_ieir2026.connect(self.db_path) as db:
             db.executescript(setup_ieir2026.SCHEMA)
@@ -37,14 +45,14 @@ class InvitationServiceTest(unittest.TestCase):
 
     def test_eligibility_requires_matching_author_and_paper(self):
         with app.connect(self.db_path) as db:
-            accepted = app.eligibility(db, 1, 'Fang Liu', '1')
-            rejected = app.eligibility(db, 1, 'Xiang Chen', '2')
+            accepted = app.eligibility(db, 1, 'Author 0', '1')
+            rejected = app.eligibility(db, 1, 'Author 0', '2')
         self.assertEqual(accepted['number'], '1')
         self.assertIsNone(rejected)
 
     def test_template_fill_produces_docx(self):
         with app.connect(self.db_path) as db:
-            kind, document, paper_number = app.prepare_invitation(db, 1, 'Fang Liu', '1')
+            kind, document, paper_number = app.prepare_invitation(db, 1, 'Author 0', '1')
         self.assertEqual(kind, 'DOCX')
         self.assertEqual(paper_number, '1')
         self.assertTrue(document.startswith(b'PK'))
@@ -52,7 +60,7 @@ class InvitationServiceTest(unittest.TestCase):
 
     def test_reportlab_fallback_generates_pdf(self):
         with app.connect(self.db_path) as db:
-            _, document, _ = app.prepare_invitation(db, 1, 'Fang Liu', '1')
+            _, document, _ = app.prepare_invitation(db, 1, 'Author 0', '1')
         original_status = app.engine_status
         try:
             app.engine_status = lambda: {'available': True, 'engine': 'ReportLab', 'executable': None}

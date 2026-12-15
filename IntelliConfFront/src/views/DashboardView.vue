@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, User, UserFilled } from '@element-plus/icons-vue'
+import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, Tickets, User, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import http from '../utils/http'
 import { conferenceLocation } from '../router/navigation'
@@ -211,6 +211,7 @@ const moduleCards = [
   { key: 'mail', title: '邮件中心', desc: '审核邮件、查看发送结果', icon: Bell, tone: 'violet' },
   { key: 'discovery', title: '投稿者发现', desc: '检索学者与公开邮箱', icon: MagicStick, tone: 'orange' },
   { key: 'people', title: '人员中心', desc: '委员会与参会人员', icon: UserFilled, tone: 'green' },
+  { key: 'invitation', title: '邀请函获取', desc: '配置官网接口与PDF下载', icon: Tickets, tone: 'blue' },
 ]
 const taskActivityLogs = computed(() => tasks.value
   .filter(t => ['COMPLETED', 'FAILED', 'REJECTED', 'CANCELLED'].includes(t.taskStatus || ''))
@@ -590,6 +591,7 @@ function openModule(key: string) {
   if (key === 'mail') return goMailWorkflow()
   if (key === 'discovery') return router.push(conferenceLocation('AuthorDiscovery', confId.value))
   if (key === 'people') return goUserManagement()
+  if (key === 'invitation') return router.push(conferenceLocation('InvitationGateway', confId.value))
   document.querySelector('.timeline-panel')?.scrollIntoView({ behavior: 'smooth' })
 }
 
@@ -929,6 +931,7 @@ h2 { margin:0; font-size:17px; font-weight:700; }
 .violet .module-icon { background:#f0eafb; color:#7353af; }
 .orange .module-icon { background:#fff2e5; color:#a75f1e; }
 .green .module-icon { background:#e8f5ef; color:#27734e; }
+.blue .module-icon { background:#e8f0ff; color:#315fce; }
 .activity-list { list-style:none; padding:0; margin:0; display:grid; gap:13px; max-height:245px; overflow-y:auto; }
 .activity-list li { border-left:2px solid #d8e3f3; padding-left:10px; }
 .activity-list strong { display:block; font-size:13px; line-height:1.5; font-weight:500; }
