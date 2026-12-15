@@ -24,6 +24,8 @@ IntelliConference/
 
 ## 开发入口
 
+后续迭代以 [全生命周期开发路线与进度](docs/ROADMAP.md) 为准。每项功能同步更新验收记录并单独提交。
+
 - [开发进度与后续方案](docs/开发进度与后续方案.md) · [七阶段流程](intelliconf/docs/CONFERENCE_WORKFLOW.md) · [人员导入](docs/PARTICIPANT_IMPORT.md)
 - [通用邀请函](services/invitation/README.md)由[官网网关](intelliconf/docs/INVITATION_API.md)调用，默认端口 8766。
 - [IEIR 作者服务](services/ieir-invitation/README.md)由 Nginx 转发，systemd 使用端口 18766。两个服务使用独立数据库。
