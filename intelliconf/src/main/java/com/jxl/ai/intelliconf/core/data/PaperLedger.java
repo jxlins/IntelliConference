@@ -41,6 +41,7 @@ public class PaperLedger {
     private void authorize(Long id, String actor, boolean lock) {
         members.requireOrganizer(id, actor);
         var ids = db.queryForList("SELECT id FROM conferences WHERE id=? AND del_flag=0"
+                + (lock ? " AND COALESCE(current_state,'')<>'ARCHIVED'" : "")
                 + (lock ? " FOR UPDATE" : ""), Long.class, id);
         if (ids.isEmpty()) throw new ClientException("会议不存在");
     }

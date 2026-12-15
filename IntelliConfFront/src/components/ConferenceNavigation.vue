@@ -46,6 +46,7 @@ const navigationGroups: NavigationGroup[] = [
     items: [
       { name: 'ConferenceUsers', label: '参会者与委员会' },
       { name: 'PaperLedger', label: '论文与作者' },
+      { name: 'PaperReview', label: '论文评审' },
       { name: 'AuthorDiscovery', label: '潜在投稿者发现' },
     ],
   },
