@@ -58,7 +58,33 @@ const route = useRoute()
 const router = useRouter()
 
 const confShortName = computed(() => getConferenceId(route.query))
-const sourceTaskId = computed(() => Number(route.query.taskId || 0))
+const sourceTaskId = ref(0)
+const taskStatus = ref('')
+interface Contact { name: string; email: string; institution?: string }
+const contacts = ref<Contact[]>([])
+const selectedContact = ref('')
+let searchVersion = 0
+async function searchContacts(keyword: string) {
+  const version = ++searchVersion
+  if (!conference.value || !keyword.trim()) { contacts.value = []; return }
+  try {
+    const { data } = await http.get('/api/intelli-conf/v1/participant/list', {
+      params: { confId: conference.value.id, keyword, current: 1, size: 30 },
+    })
+    if (version !== searchVersion) return
+    const records: Contact[] = data.data?.records || []
+    contacts.value = [...new Map(records.filter(c => c.email).map(c => [c.email, c])).values()]
+  } catch { ElMessage.error('读取联系人失败，仍可手动填写') }
+}
+function chooseContact(email: string) {
+  const item = contacts.value.find(c => c.email === email)
+  form.value.inviteeName = item?.name || ''
+  form.value.inviteeEmail = item?.email || ''
+  form.value.inviteeAffiliation = item?.institution || ''
+}
+function returnToTask() {
+  router.push(conferenceLocation('Dashboard', confShortName.value, { resumeTask: String(sourceTaskId.value) }))
+}
 
 const loading = ref(false)
 const saving = ref(false)
@@ -114,6 +140,10 @@ async function loadPage() {
   loading.value = true
   try {
     await loadConference()
+    const tasks = await http.get(`/api/conferences/${conference.value!.id}/tasks/generated`)
+    const task = tasks.data.data?.find((t: { taskCode: string }) => t.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE')
+    sourceTaskId.value = task?.taskId || 0
+    taskStatus.value = task?.taskStatus || ''
     await Promise.all([loadRoles(), loadInvitations(), loadSummary()])
   } catch (error: any) {
     ElMessage.error(error.message || error.response?.data?.message || 'Failed to load committee setup page')
@@ -125,7 +155,7 @@ async function loadPage() {
 async function saveInvitation() {
   if (!conference.value?.id) return
   if (!sourceTaskId.value) {
-    ElMessage.error('Missing committee task id')
+    ElMessage.error('请先在流程设置中生成任务')
     return
   }
   saving.value = true
@@ -142,6 +172,7 @@ async function saveInvitation() {
       return
     }
     ElMessage.success('Invitation draft saved')
+    selectedContact.value = ''
     form.value.inviteeName = ''
     form.value.inviteeEmail = ''
     form.value.inviteeAffiliation = ''
@@ -202,11 +233,18 @@ onMounted(loadPage)
     <div class="top-bar">
       <el-button :icon="ArrowLeft" text @click="goBack">Back</el-button>
       <div>
-        <h1>Committee Invitation Management</h1>
+        <h1>委员会邀请管理</h1>
         <p>{{ conference?.title || conference?.shortName }}</p>
       </div>
     </div>
 
+    <el-alert v-if="!loading && !sourceTaskId" title="请先生成会议任务，再邀请委员会成员" type="warning" :closable="false" />
+    <div v-if="sourceTaskId" class="top-bar">
+      <el-button @click="loadPage">刷新名单与角色</el-button>
+      <el-button type="primary" @click="returnToTask">
+        {{ taskStatus === 'COMPLETED' ? '查看组建记录' : '返回任务核对与提交' }}
+      </el-button>
+    </div>
     <section class="summary-grid">
       <div class="summary-card">
         <strong>{{ summary?.acceptedRequiredRoleCount || 0 }}/{{ summary?.requiredRoleCount || 0 }}</strong>
@@ -240,8 +278,15 @@ onMounted(loadPage)
 
     <section class="content-grid">
       <div class="panel">
-        <h2>Create invitation</h2>
+        <h2>邀请委员</h2>
         <el-form label-width="110px">
+          <el-form-item label="从名册选择">
+            <el-select v-model="selectedContact" filterable remote clearable :remote-method="searchContacts"
+              placeholder="搜索姓名或邮箱，也可手动填写" @change="chooseContact">
+              <el-option v-for="c in contacts" :key="c.email" :value="c.email"
+                :label="[c.name, c.email, c.institution].filter(Boolean).join(' · ')" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="Name">
             <el-input v-model="form.inviteeName" />
           </el-form-item>
@@ -261,7 +306,7 @@ onMounted(loadPage)
               />
             </el-select>
           </el-form-item>
-          <el-button type="primary" :loading="saving" @click="saveInvitation">Save Draft</el-button>
+          <el-button type="primary" :disabled="!sourceTaskId || !form.roleDefId || !form.inviteeEmail.trim()" :loading="saving" @click="saveInvitation">保存草稿</el-button>
         </el-form>
       </div>
 

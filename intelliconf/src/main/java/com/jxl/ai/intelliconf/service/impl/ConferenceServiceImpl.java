@@ -288,6 +288,10 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         ConfLocalDO confLocalDO = confLocalMapper.selectOne(localWrapper);
 
         ConferenceRespDTO respDTO = BeanUtil.toBean(conferenceDO, ConferenceRespDTO.class);
+        String actor = UserContext.getUserId();
+        respDTO.setOrganizer((StringUtils.hasText(actor) && actor.equals(conferenceDO.getCreateUser()))
+                || (StringUtils.hasText(UserContext.getUsername()) && UserContext.getUsername().equals(conferenceDO.getCreateUser())));
+        if (actor != null && actor.matches("[0-9]{1,18}")) respDTO.setCurrentUserId(Long.valueOf(actor));
         if (confLocalDO != null) {
             respDTO.setProvince(confLocalDO.getProvince());
             respDTO.setCity(confLocalDO.getCity());

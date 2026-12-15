@@ -17,6 +17,8 @@ interface ConferenceInfo {
   city?: string
   country?: string
   createUser?: string
+  organizer?: boolean
+  currentUserId?: number
 }
 
 interface StageInfo {
@@ -91,6 +93,8 @@ interface TaskAssigneeCandidate {
   userId: number
   memberName: string
   memberEmail: string
+  affiliation?: string
+  openTasks?: number
   roleCode: string
   roleName: string
   committeeType?: string
@@ -190,7 +194,7 @@ const oldestOverdueTask = computed(() => tasks.value.filter(isOverdue)
   .slice().sort((a, b) => timestamp(a.plannedEndTime) - timestamp(b.plannedEndTime))[0] || null)
 const assigneeOptions = computed(() => Array.from(new Map(tasks.value.filter(t => t.principalUserId)
   .map(t => [String(t.principalUserId), { value: String(t.principalUserId), label: t.principalName || '未命名负责人' }])).values()))
-const canAssignFromList = computed(() => String(conferenceInfo.value?.createUser || '') === localStorage.getItem('username'))
+const canAssignFromList = computed(() => conferenceInfo.value?.organizer === true)
 const visibleTasks = computed(() => tasks.value.filter(t => {
   if (selectedStageId.value != null && t.stageId !== selectedStageId.value) return false
   if (assigneeFilter.value === 'UNASSIGNED' ? !!t.principalUserId
@@ -376,11 +380,7 @@ async function loadGeneratedTasks() {
   }
 }
 
-async function openTaskDetail(task: TaskInfo, assignment = false) {
-  if (!assignment && task.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE') {
-    router.push(conferenceLocation('ConferenceCommitteeInit', confId.value, { taskId: task.taskId }))
-    return
-  }
+async function openTaskDetail(task: TaskInfo) {
   if (!conferenceInfo.value?.id) return
   activeTask.value = null
   taskDrawerVisible.value = true
@@ -423,6 +423,7 @@ async function loadTaskSystemCheck() {
 }
 
 async function loadAssigneeCandidates() {
+  if (!canAssignFromList.value || !activeTask.value || !isOpen(activeTask.value) || activeTask.value.taskStatus === 'PENDING_REVIEW') return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
   try {
     const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/assignee-candidates`)
@@ -726,7 +727,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
                 </div>
               </div>
               <div class="task-actions">
-                <el-button v-if="canAssignFromList && isOpen(task)" size="small" @click="openTaskDetail(task, true)">{{ task.principalUserId ? '调整指派' : '指派' }}</el-button>
+                <el-button v-if="canAssignFromList && isOpen(task)" size="small" @click="openTaskDetail(task)">{{ task.principalUserId ? '调整指派' : '指派' }}</el-button>
                 <el-button :type="isOpen(task) ? 'primary' : 'default'" size="small" @click="openTaskDetail(task)">{{ isOpen(task) ? '处理' : '查看' }}</el-button>
               </div>
             </article>
@@ -807,15 +808,19 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask)"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
 
-          <div v-if="canManageAssignments" class="drawer-block">
+          <div v-if="canAssignFromList && activeTask.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE'" class="drawer-block">
+            <el-button type="primary" @click="router.push(conferenceLocation('ConferenceCommitteeInit', confId, { taskId: activeTask.taskId }))">管理委员与邀请</el-button>
+          </div>
+          <div v-if="canManageAssignments && isOpen(activeTask)" class="drawer-block">
             <div class="block-head">
               <h3>负责人指派</h3>
             </div>
+            <p v-if="!assigneeCandidates.length">暂无匹配的有效委员，请先邀请对应角色并等待接受。</p>
             <el-select v-model="selectedAssigneeUserId" placeholder="选择匹配该角色的委员会成员" style="width: 100%">
               <el-option
                 v-for="candidate in assigneeCandidates"
                 :key="candidate.userId"
-                :label="`${candidate.memberName} (${candidate.roleName || candidate.roleCode})`"
+                :label="[candidate.memberName, candidate.memberEmail, candidate.affiliation, candidate.roleName || candidate.roleCode, (candidate.openTasks || 0) + ' 项待办'].filter(Boolean).join(' · ')"
                 :value="candidate.userId"
               />
             </el-select>

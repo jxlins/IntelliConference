@@ -196,19 +196,40 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
         requireOrganizer(conferenceId, currentUserId);
         ConfMemberInvitationDO invitation = requireInvitation(conferenceId, invitationId);
         if (invitation.getAcceptedUserId() != null) {
-            memberRoleMapper.delete(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
+            var roles = memberRoleMapper.selectList(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
                     .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
-                    .eq(ConfMemberRoleDO::getSourceInvitationId, invitationId));
-            ConfTaskDO clearAssignee = new ConfTaskDO();
-            clearAssignee.setPrincipalUserId(null);
-            clearAssignee.setPrincipalName(null);
-            clearAssignee.setUpdateTime(new Date());
-            taskMapper.update(clearAssignee, Wrappers.lambdaUpdate(ConfTaskDO.class)
+                    .eq(ConfMemberRoleDO::getRoleCode, invitation.getRoleCode())
+                    .eq(ConfMemberRoleDO::getMemberStatus, "ACTIVE")
+                    .orderByAsc(ConfMemberRoleDO::getId).last("for update"));
+            if (roles.stream().noneMatch(r -> invitationId.equals(r.getSourceInvitationId()))) {
+                throw new ClientException("成员已变更，请刷新委员会名单");
+            }
+            var outstanding = taskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
                     .eq(ConfTaskDO::getConferenceId, conferenceId)
                     .eq(ConfTaskDO::getPrincipalUserId, invitation.getAcceptedUserId())
-                    .eq(ConfTaskDO::getPrincipalRole, invitation.getRoleCode())
-                    .set(ConfTaskDO::getPrincipalUserId, null)
-                    .set(ConfTaskDO::getPrincipalName, null));
+                    .and(w -> w.eq(ConfTaskDO::getPrincipalRole, invitation.getRoleCode())
+                            .or().isNull(ConfTaskDO::getPrincipalRole))
+                    .notIn(ConfTaskDO::getTaskStatus, "COMPLETED", "CANCELLED").last("for update"));
+            if (!outstanding.isEmpty()) {
+                throw new ClientException("请先交接 " + outstanding.size() + " 项任务，例如 " + outstanding.get(0).getTaskName());
+            }
+            var def = roleDefMapper.selectById(invitation.getRoleDefId());
+            if (roles.size() == 1 && def != null && Integer.valueOf(1).equals(def.getIsRequired())
+                    && taskMapper.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
+                    .eq(ConfTaskDO::getConferenceId, conferenceId)
+                    .eq(ConfTaskDO::getTaskCode, "CONFIRM_CONFERENCE_COMMITTEE")
+                    .in(ConfTaskDO::getTaskStatus, "PENDING_REVIEW", "COMPLETED")) > 0) {
+                throw new ClientException("该必需角色只剩一人，请先邀请继任者并等待其接受");
+            }
+            memberRoleMapper.update(null, Wrappers.lambdaUpdate(ConfMemberRoleDO.class)
+                    .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
+                    .eq(ConfMemberRoleDO::getSourceInvitationId, invitationId)
+                    .set(ConfMemberRoleDO::getMemberStatus, "REMOVED")
+                    .set(ConfMemberRoleDO::getUpdatedAt, new Date()));
+            invitation.setInvitationStatus("CANCELLED");
+            invitation.setUpdatedAt(new Date());
+            invitationMapper.updateById(invitation);
+            return;
         }
         invitationMapper.deleteById(invitationId);
     }
@@ -357,7 +378,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
                 .acceptedCount((int) invitations.stream().filter(item -> "ACCEPTED".equals(item.getInvitationStatus())).count())
                 .declinedCount((int) invitations.stream().filter(item -> "DECLINED".equals(item.getInvitationStatus())).count())
                 .expiredCount((int) invitations.stream().filter(item -> "EXPIRED".equals(item.getInvitationStatus())).count())
-                .canCompleteCommitteeTask(missingRequiredRoles.isEmpty())
+                .canCompleteCommitteeTask(!requiredRoles.isEmpty() && missingRequiredRoles.isEmpty())
                 .build();
     }
 

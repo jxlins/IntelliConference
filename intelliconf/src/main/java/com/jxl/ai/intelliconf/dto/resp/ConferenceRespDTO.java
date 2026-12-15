@@ -92,6 +92,8 @@ public class ConferenceRespDTO {
      * 创建者用户名
      */
     private String createUser;
+    private Boolean organizer;
+    private Long currentUserId;
 
     /**
      * 创建时间

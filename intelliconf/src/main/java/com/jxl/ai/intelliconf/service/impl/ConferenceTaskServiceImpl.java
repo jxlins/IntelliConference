@@ -232,24 +232,47 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     public List<TaskAssigneeCandidateRespDTO> listTaskAssigneeCandidates(Long conferenceId, Long taskId, String currentUserId) {
         requireConferenceForGeneratedTasks(conferenceId);
         ConfTaskDO task = requireGeneratedTask(conferenceId, taskId);
-        return memberRoleMapper.selectList(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
-                        .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
-                        .eq(ConfMemberRoleDO::getMemberStatus, ConferenceTaskConstant.MEMBER_STATUS_ACTIVE)
-                        .eq(StringUtils.hasText(task.getPrincipalRole()), ConfMemberRoleDO::getRoleCode, task.getPrincipalRole())
-                        .orderByAsc(ConfMemberRoleDO::getRoleName)
-                        .orderByAsc(ConfMemberRoleDO::getMemberName)
-                        .orderByAsc(ConfMemberRoleDO::getId))
-                .stream()
+        if (!assignable(task)) return List.of();
+        var counts = conferenceTaskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId, conferenceId)
+                .notIn(ConfTaskDO::getTaskStatus, "COMPLETED", "CANCELLED")
+                .isNotNull(ConfTaskDO::getPrincipalUserId)).stream()
+                .collect(Collectors.groupingBy(ConfTaskDO::getPrincipalUserId, Collectors.counting()));
+        Set<Long> seen = new HashSet<>();
+        return eligibleAssignees(task, null).stream().filter(r -> seen.add(r.getUserId()))
                 .map(item -> TaskAssigneeCandidateRespDTO.builder()
                         .userId(item.getUserId())
                         .memberName(item.getMemberName())
                         .memberEmail(item.getMemberEmail())
+                        .affiliation(item.getAffiliation())
+                        .openTasks(counts.getOrDefault(item.getUserId(), 0L).intValue())
                         .roleCode(item.getRoleCode())
                         .roleName(item.getRoleName())
                         .committeeType(item.getCommitteeType())
                         .committeeName(item.getCommitteeName())
                         .build())
                 .toList();
+    }
+
+    private boolean assignable(ConfTaskDO task) {
+        return Set.of("NOT_STARTED", "IN_PROGRESS", "REJECTED").contains(task.getTaskStatus());
+    }
+
+    private List<ConfMemberRoleDO> eligibleAssignees(ConfTaskDO task, Long target) {
+        var codes = committeeRoleDefMapper.selectList(Wrappers.lambdaQuery(ConfCommitteeRoleDefDO.class)
+                .eq(ConfCommitteeRoleDefDO::getStatus, 1)
+                .eq(ConfCommitteeRoleDefDO::getCanAssignTask, 1)
+                .eq(StringUtils.hasText(task.getPrincipalRole()), ConfCommitteeRoleDefDO::getRoleCode, task.getPrincipalRole()))
+                .stream().map(ConfCommitteeRoleDefDO::getRoleCode).toList();
+        if (codes.isEmpty()) return List.of();
+        var query = Wrappers.lambdaQuery(ConfMemberRoleDO.class)
+                .eq(ConfMemberRoleDO::getConferenceId, task.getConferenceId())
+                .eq(ConfMemberRoleDO::getMemberStatus, "ACTIVE")
+                .in(ConfMemberRoleDO::getRoleCode, codes)
+                .eq(target != null, ConfMemberRoleDO::getUserId, target)
+                .orderByAsc(ConfMemberRoleDO::getMemberName, ConfMemberRoleDO::getId);
+        if (target != null) query.last("for update");
+        return memberRoleMapper.selectList(query);
     }
 
     @Override
@@ -259,12 +282,13 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (request == null || request.getAssigneeUserId() == null) {
             throw new ClientException("Assignee user id is required");
         }
-        ConfTaskDO task = requireGeneratedTask(conferenceId, taskId);
-        ConfMemberRoleDO memberRole = memberRoleMapper.selectOne(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
-                .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
-                .eq(ConfMemberRoleDO::getUserId, request.getAssigneeUserId())
-                .eq(ConfMemberRoleDO::getMemberStatus, ConferenceTaskConstant.MEMBER_STATUS_ACTIVE)
-                .last("limit 1"));
+        ConfTaskDO snapshot = requireGeneratedTask(conferenceId, taskId);
+        var memberRole = eligibleAssignees(snapshot, request.getAssigneeUserId()).stream().findFirst().orElse(null);
+        var task = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId, conferenceId).eq(ConfTaskDO::getId, taskId).last("for update"));
+        if (task == null || !assignable(task) || !java.util.Objects.equals(task.getPrincipalRole(), snapshot.getPrincipalRole())) {
+            throw new ClientException("任务已结束、正在复核或角色已改变，请刷新");
+        }
         if (memberRole == null) {
             throw new ClientException("Assigned user is not an active committee member of this conference");
         }
@@ -405,11 +429,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                                                       ConfTaskDO task,
                                                       String currentUserId,
                                                       TaskCompleteReqDTO command) {
-        if (EvidenceCheck.supports(task.getTaskCode())) {
-            requireConferenceTaskViewPermission(conferenceId, currentUserId);
-        } else {
-            requireConferenceForGeneratedTasks(conferenceId);
-        }
+        requireConferenceTaskViewPermission(conferenceId, currentUserId);
         validateGeneratedTaskCompletionPermission(conferenceId, task, currentUserId);
         validateGeneratedTaskStatus(task);
         validateGeneratedTaskCompletionCondition(conferenceId, task, currentUserId, command);

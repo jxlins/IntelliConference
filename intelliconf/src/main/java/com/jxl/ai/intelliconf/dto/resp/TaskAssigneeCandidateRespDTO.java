@@ -10,6 +10,8 @@ public class TaskAssigneeCandidateRespDTO {
     private Long userId;
     private String memberName;
     private String memberEmail;
+    private String affiliation;
+    private Integer openTasks;
     private String roleCode;
     private String roleName;
     private String committeeType;

@@ -571,7 +571,7 @@ async function deleteCommitteeInvitation(invitation: CommitteeInvitation) {
   try {
     await ElMessageBox.confirm(
       invitation.invitationStatus === 'ACCEPTED'
-        ? `确定移除“${invitation.inviteeName || invitation.inviteeEmail}”吗？其成员角色、邀请记录及该角色下的个人任务指派会一并移除。`
+        ? `确定移除“${invitation.inviteeName || invitation.inviteeEmail}”吗？请先交接未完成任务。已完成任务和历史记录将保留。`
         : `确定删除“${invitation.inviteeName || invitation.inviteeEmail}”的邀请记录吗？`,
       invitation.invitationStatus === 'ACCEPTED' ? '移除委员会成员' : '删除邀请记录',
       { type: 'warning', confirmButtonText: '确定删除', cancelButtonText: '取消' },
@@ -996,7 +996,7 @@ onBeforeUnmount(stopDiscoveryPolling)
                   <div class="role-members">
                     <div v-for="member in role.accepted" :key="member.invitationId" class="member-chip accepted">
                       <span class="member-state"><el-icon><CircleCheck /></el-icon></span>
-                      <div><strong>{{ member.inviteeName || member.inviteeEmail }}</strong><small>{{ member.inviteeEmail }} · 已正式加入</small></div>
+                      <div><strong>{{ member.inviteeName || member.inviteeEmail }}</strong><small>{{ member.inviteeEmail }} · {{ member.invitationId > 0 ? '已正式加入' : '历史名单，需关联账号后才能指派' }}</small></div>
                       <el-button v-if="member.invitationId > 0" text type="danger" @click="deleteCommitteeInvitation(member)">删除</el-button>
                     </div>
                     <div v-for="invitation in role.pending" :key="invitation.invitationId" class="member-chip pending">
