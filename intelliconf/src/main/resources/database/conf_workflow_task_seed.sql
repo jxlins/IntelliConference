@@ -9,6 +9,75 @@ UPDATE conf_task
 SET principal_role = 'SECRETARY'
 WHERE principal_role = 'SECRETARIAT';
 
+-- 补充缺失角色，保留既有名称、开关和必需标志。
+INSERT INTO conf_committee_role_def
+(role_code,role_name,committee_type,committee_name,is_required,can_assign_task,sort_order)
+VALUES
+('SECRETARY','会议秘书','ORGANIZING','组织委员会',1,1,10),
+('GENERAL_CHAIR','大会主席','ORGANIZING','组织委员会',1,1,20),
+('PROGRAM_CHAIR','程序委员会主席','PROGRAM','程序委员会',1,1,30),
+('PUBLICITY_CHAIR','宣传主席','ORGANIZING','组织委员会',0,1,40),
+('PUBLICATION_CHAIR','出版主席','ORGANIZING','组织委员会',0,1,50),
+('REGISTRATION_CHAIR','注册主席','ORGANIZING','组织委员会',0,1,60),
+('LOCAL_CHAIR','地方主席','ORGANIZING','组织委员会',0,1,70),
+('FINANCE_OFFICER','财务负责人','ORGANIZING','组织委员会',0,1,80),
+('PROGRAM_COMMITTEE_MEMBER','程序委员会委员','PROGRAM','程序委员会',0,1,90)
+ON DUPLICATE KEY UPDATE role_code=conf_committee_role_def.role_code;
+
+INSERT INTO conf_task_def
+    (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
+     sort_order, offset_base, start_offset_days, end_offset_days, is_core, need_review, status,
+     create_time, update_time)
+SELECT s.id, v.task_code, v.task_name, v.task_desc, v.task_type, v.default_role, v.completion_type,
+       v.sort_order, v.offset_base, v.start_offset_days, v.end_offset_days, v.is_core, v.need_review, 1,
+       NOW(), NOW()
+FROM conf_stage_def s
+JOIN (
+    SELECT 'COMPLETE_CONFERENCE_INFO' task_code, '完善会议信息' task_name, '完善会议信息，记录结果及相关材料' task_desc, 'MANUAL' task_type, 'SECRETARY' default_role, 'MANUAL_CONFIRM' completion_type, 10 sort_order, 'STAGE_START_TIME' offset_base, 0 start_offset_days, NULL end_offset_days, 1 is_core, 0 need_review
+    UNION ALL SELECT 'CONFIGURE_MAIL_ACCOUNT', '配置会议邮箱', '配置会议邮箱，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 20, 'STAGE_START_TIME', 0, NULL, 1, 0
+    UNION ALL SELECT 'IMPORT_POTENTIAL_AUTHOR_LIST', '导入潜在作者名单', '导入潜在作者名单，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'FILE_UPLOAD', 30, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'CONFIRM_CONFERENCE_COMMITTEE', '确立会议委员会', '确立会议委员会，记录结果及相关材料', 'MANUAL', 'GENERAL_CHAIR', 'SYSTEM_CHECK', 40, 'STAGE_START_TIME', 0, NULL, 1, 1
+    UNION ALL SELECT 'SETUP_SYSTEM_PARAMETERS', '配置会议管理系统基础参数', '配置会议管理系统基础参数，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 50, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'CONFIRM_PUBLICATION_PLAN', '确定出版与收录安排', '确定出版与收录安排，记录结果及相关材料', 'MANUAL', 'PUBLICATION_CHAIR', 'MANUAL_CONFIRM', 60, 'STAGE_START_TIME', 0, NULL, 0, 1
+    UNION ALL SELECT 'BUILD_CONFERENCE_WEBSITE', '搭建会议官网', '搭建会议官网，记录结果及相关材料', 'MANUAL', 'PUBLICITY_CHAIR', 'MANUAL_CONFIRM', 70, 'STAGE_START_TIME', 0, NULL, 0, 1
+    UNION ALL SELECT 'DEFINE_CONFERENCE_RULES', '制定会议基本规则', '制定会议基本规则，记录结果及相关材料', 'MANUAL', 'PROGRAM_CHAIR', 'MANUAL_CONFIRM', 80, 'STAGE_START_TIME', 0, NULL, 0, 1
+) v ON s.stage_code = 'CONFERENCE_STARTUP'
+WHERE NOT EXISTS (SELECT 1 FROM conf_task_def old WHERE old.stage_def_id=s.id AND old.task_name=v.task_name)
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
+
+INSERT INTO conf_task_def
+    (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
+     sort_order, offset_base, start_offset_days, end_offset_days, is_core, need_review, status,
+     create_time, update_time)
+SELECT s.id, v.task_code, v.task_name, v.task_desc, v.task_type, v.default_role, v.completion_type,
+       v.sort_order, v.offset_base, v.start_offset_days, v.end_offset_days, v.is_core, v.need_review, 1,
+       NOW(), NOW()
+FROM conf_stage_def s
+JOIN (
+    SELECT 'DEFINE_CFP_TOPICS' task_code, '确定征稿主题与投稿范围' task_name, '确定征稿主题与投稿范围，记录结果及相关材料' task_desc, 'MANUAL' task_type, 'PROGRAM_CHAIR' default_role, 'MANUAL_CONFIRM' completion_type, 10 sort_order, 'STAGE_START_TIME' offset_base, 0 start_offset_days, NULL end_offset_days, 0 is_core, 0 need_review
+    UNION ALL SELECT 'DEFINE_PAPER_TYPES', '制定论文类型与投稿要求', '制定论文类型与投稿要求，记录结果及相关材料', 'MANUAL', 'PROGRAM_CHAIR', 'MANUAL_CONFIRM', 20, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'DRAFT_CFP', '撰写征稿启事', '撰写征稿启事，记录结果及相关材料', 'MANUAL', 'PROGRAM_CHAIR', 'MANUAL_CONFIRM', 30, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'REVIEW_CFP', '审核征稿启事内容', '审核征稿启事内容，记录结果及相关材料', 'MANUAL', 'GENERAL_CHAIR', 'MANUAL_CONFIRM', 40, 'STAGE_START_TIME', 0, NULL, 1, 0
+    UNION ALL SELECT 'CONFIGURE_SUBMISSION_SYSTEM', '配置投稿系统', '配置投稿系统，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 50, 'STAGE_START_TIME', 0, NULL, 1, 0
+    UNION ALL SELECT 'PUBLISH_CFP', '发布官网征稿信息', '发布官网征稿信息，记录结果及相关材料', 'MANUAL', 'PUBLICITY_CHAIR', 'MANUAL_CONFIRM', 60, 'STAGE_START_TIME', 0, NULL, 1, 0
+    UNION ALL SELECT 'UPLOAD_PAPER_TEMPLATE', '上传论文模板与投稿说明', '上传论文模板与投稿说明，记录结果及相关材料', 'DOCUMENT', 'PUBLICATION_CHAIR', 'FILE_UPLOAD', 70, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'SEND_FIRST_CFP_EMAIL', '发送第一轮征稿邮件', '发送第一轮征稿邮件，记录结果及相关材料', 'EMAIL', 'PUBLICITY_CHAIR', 'MANUAL_CONFIRM', 80, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'PUBLISH_PROMOTIONAL_MATERIALS', '发布征稿宣传材料', '发布征稿宣传材料，记录结果及相关材料', 'MANUAL', 'PUBLICITY_CHAIR', 'MANUAL_CONFIRM', 90, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'UPDATE_POTENTIAL_AUTHORS', '维护潜在作者与邮件发送状态', '维护潜在作者与邮件发送状态，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 100, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'ANSWER_SUBMISSION_QUESTIONS', '处理作者投稿咨询', '处理作者投稿咨询，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 110, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'TRACK_SUBMISSIONS', '跟踪投稿进度', '跟踪投稿进度，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 120, 'STAGE_START_TIME', 0, NULL, 0, 0
+    UNION ALL SELECT 'SEND_SUBMISSION_REMINDERS', '发送投稿提醒邮件', '发送投稿提醒邮件，记录结果及相关材料', 'EMAIL', 'PUBLICITY_CHAIR', 'MANUAL_CONFIRM', 130, 'STAGE_END_TIME', -7, 0, 0, 0
+    UNION ALL SELECT 'DECIDE_EXTENSION', '处理投稿延期决策', '处理投稿延期决策，记录结果及相关材料', 'MANUAL', 'GENERAL_CHAIR', 'MANUAL_CONFIRM', 140, 'STAGE_END_TIME', -7, 0, 0, 0
+    UNION ALL SELECT 'CLOSE_SUBMISSIONS', '关闭投稿入口', '关闭投稿入口，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 150, 'STAGE_END_TIME', 0, 0, 1, 0
+    UNION ALL SELECT 'EXPORT_SUBMISSIONS', '导出投稿论文清单', '导出投稿论文清单，记录结果及相关材料', 'DOCUMENT', 'SECRETARY', 'FILE_UPLOAD', 160, 'STAGE_END_TIME', 0, 0, 1, 0
+    UNION ALL SELECT 'CHECK_PAPER_FORMAT', '完成投稿格式初审', '完成投稿格式初审，记录结果及相关材料', 'MANUAL', 'SECRETARY', 'MANUAL_CONFIRM', 170, 'STAGE_END_TIME', 0, 0, 0, 0
+    UNION ALL SELECT 'SEND_FORMAT_REVISION', '处理格式修改通知', '处理格式修改通知，记录结果及相关材料', 'EMAIL', 'SECRETARY', 'MANUAL_CONFIRM', 180, 'STAGE_END_TIME', 0, 0, 0, 0
+    UNION ALL SELECT 'ORGANIZE_REVIEW_PAPERS', '整理待审稿论文数据', '整理待审稿论文数据，记录结果及相关材料', 'MANUAL', 'PROGRAM_CHAIR', 'MANUAL_CONFIRM', 190, 'STAGE_END_TIME', 0, 0, 1, 0
+    UNION ALL SELECT 'REPORT_SUBMISSIONS', '生成征文投稿阶段统计报告', '生成征文投稿阶段统计报告，记录结果及相关材料', 'DOCUMENT', 'SECRETARY', 'FILE_UPLOAD', 200, 'STAGE_END_TIME', 0, 0, 0, 0
+) v ON s.stage_code = 'CALL_FOR_PAPERS'
+WHERE NOT EXISTS (SELECT 1 FROM conf_task_def old WHERE old.stage_def_id=s.id AND old.task_name=v.task_name)
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
+
 INSERT INTO conf_task_def
     (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
      sort_order, offset_base, start_offset_days, end_offset_days, is_core, need_review, status,
@@ -32,11 +101,7 @@ JOIN (
     UNION ALL SELECT 'SEND_DECISION_NOTICES', '发送录用结果通知', '审核后向所有投稿作者发送评审结果', 'EMAIL', 'GENERAL_CHAIR', 'MANUAL_CONFIRM', 120, 'STAGE_END_TIME', 0, 0, 1, 1
     UNION ALL SELECT 'GENERATE_REVIEW_REPORT', '生成评审阶段报告', '统计投稿、评审、录用率和异常处理情况', 'REPORT', 'PROGRAM_CHAIR', 'MANUAL_CONFIRM', 130, 'STAGE_END_TIME', 0, 2, 0, 0
 ) v ON s.stage_code = 'REVIEW'
-ON DUPLICATE KEY UPDATE
-    task_name=VALUES(task_name), task_desc=VALUES(task_desc), task_type=VALUES(task_type),
-    default_role=VALUES(default_role), completion_type=VALUES(completion_type), sort_order=VALUES(sort_order),
-    offset_base=VALUES(offset_base), start_offset_days=VALUES(start_offset_days), end_offset_days=VALUES(end_offset_days),
-    is_core=VALUES(is_core), need_review=VALUES(need_review), status=1, update_time=NOW();
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
 
 INSERT INTO conf_task_def
     (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
@@ -59,11 +124,7 @@ JOIN (
     UNION ALL SELECT 'CONFIRM_PRESENTER_LIST', '确认论文报告人名单', '确认报告人、报告方式和缺席安排', 'DATA_REVIEW', 'PROGRAM_CHAIR', 'MANUAL_CONFIRM', 100, 'STAGE_END_TIME', -5, 0, 1, 1
     UNION ALL SELECT 'GENERATE_REGISTRATION_REPORT', '生成注册阶段报告', '统计注册、缴费、国家地区和人员类型', 'REPORT', 'REGISTRATION_CHAIR', 'MANUAL_CONFIRM', 110, 'STAGE_END_TIME', 0, 3, 0, 0
 ) v ON s.stage_code = 'REGISTRATION'
-ON DUPLICATE KEY UPDATE
-    task_name=VALUES(task_name), task_desc=VALUES(task_desc), task_type=VALUES(task_type),
-    default_role=VALUES(default_role), completion_type=VALUES(completion_type), sort_order=VALUES(sort_order),
-    offset_base=VALUES(offset_base), start_offset_days=VALUES(start_offset_days), end_offset_days=VALUES(end_offset_days),
-    is_core=VALUES(is_core), need_review=VALUES(need_review), status=1, update_time=NOW();
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
 
 INSERT INTO conf_task_def
     (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
@@ -87,11 +148,7 @@ JOIN (
     UNION ALL SELECT 'CONDUCT_SYSTEM_REHEARSAL', '完成会议系统与设备彩排', '验证直播、投影、音频、网络和签到系统', 'SYSTEM_CHECK', 'LOCAL_CHAIR', 'SYSTEM_CHECK', 110, 'STAGE_END_TIME', -5, -2, 1, 0
     UNION ALL SELECT 'FINAL_READINESS_CHECK', '执行会前最终检查', '按清单确认人员、场地、议程、物料和应急预案', 'SYSTEM_CHECK', 'GENERAL_CHAIR', 'SYSTEM_CHECK', 120, 'STAGE_END_TIME', -2, -1, 1, 1
 ) v ON s.stage_code = 'CONFERENCE_PREPARATION'
-ON DUPLICATE KEY UPDATE
-    task_name=VALUES(task_name), task_desc=VALUES(task_desc), task_type=VALUES(task_type),
-    default_role=VALUES(default_role), completion_type=VALUES(completion_type), sort_order=VALUES(sort_order),
-    offset_base=VALUES(offset_base), start_offset_days=VALUES(start_offset_days), end_offset_days=VALUES(end_offset_days),
-    is_core=VALUES(is_core), need_review=VALUES(need_review), status=1, update_time=NOW();
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
 
 INSERT INTO conf_task_def
     (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
@@ -111,11 +168,7 @@ JOIN (
     UNION ALL SELECT 'TRACK_DAILY_ATTENDANCE', '统计每日签到与参会情况', '形成每日签到、会场容量和缺席记录', 'DATA_MONITOR', 'REGISTRATION_CHAIR', 'MANUAL_CONFIRM', 70, 'STAGE_START_TIME', 0, 3, 0, 0
     UNION ALL SELECT 'RUN_CLOSING_CEREMONY', '执行闭幕式与奖项发布', '完成总结、奖项发布和下一届会议预告', 'ONSITE', 'GENERAL_CHAIR', 'MANUAL_CONFIRM', 80, 'STAGE_END_TIME', 0, 0, 1, 0
 ) v ON s.stage_code = 'CONFERENCE_DAYS'
-ON DUPLICATE KEY UPDATE
-    task_name=VALUES(task_name), task_desc=VALUES(task_desc), task_type=VALUES(task_type),
-    default_role=VALUES(default_role), completion_type=VALUES(completion_type), sort_order=VALUES(sort_order),
-    offset_base=VALUES(offset_base), start_offset_days=VALUES(start_offset_days), end_offset_days=VALUES(end_offset_days),
-    is_core=VALUES(is_core), need_review=VALUES(need_review), status=1, update_time=NOW();
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
 
 INSERT INTO conf_task_def
     (stage_def_id, task_code, task_name, task_desc, task_type, default_role, completion_type,
@@ -137,11 +190,7 @@ JOIN (
     UNION ALL SELECT 'PREPARE_FINAL_CONFERENCE_REPORT', '编制会议总结报告', '汇总学术质量、参会数据、财务与改进建议', 'REPORT', 'GENERAL_CHAIR', 'MANUAL_CONFIRM', 90, 'STAGE_START_TIME', 14, 45, 1, 1
     UNION ALL SELECT 'CLOSE_CONFERENCE_PROJECT', '完成会议项目关闭', '确认所有核心事务完成并将会议归档', 'SYSTEM_CHECK', 'GENERAL_CHAIR', 'SYSTEM_CHECK', 100, 'STAGE_END_TIME', -5, 0, 1, 1
 ) v ON s.stage_code = 'POST_CONFERENCE'
-ON DUPLICATE KEY UPDATE
-    task_name=VALUES(task_name), task_desc=VALUES(task_desc), task_type=VALUES(task_type),
-    default_role=VALUES(default_role), completion_type=VALUES(completion_type), sort_order=VALUES(sort_order),
-    offset_base=VALUES(offset_base), start_offset_days=VALUES(start_offset_days), end_offset_days=VALUES(end_offset_days),
-    is_core=VALUES(is_core), need_review=VALUES(need_review), status=1, update_time=NOW();
+ON DUPLICATE KEY UPDATE task_code=conf_task_def.task_code;
 
 -- 所有模板就绪后再次执行幂等补齐，覆盖后续五个阶段。
 INSERT INTO conf_task
@@ -191,10 +240,4 @@ FROM (
     JOIN conf_task_def d ON d.stage_def_id = sd.id AND d.status = 1
     WHERE c.del_flag = 0 AND c.setup_status = 'TASK_GENERATED'
 ) q
-ON DUPLICATE KEY UPDATE
-    stage_id=VALUES(stage_id), task_def_id=VALUES(task_def_id), stage_code=VALUES(stage_code),
-    task_name=VALUES(task_name), task_desc=VALUES(task_desc), task_type=VALUES(task_type),
-    principal_role=VALUES(principal_role), planned_start_time=VALUES(planned_start_time),
-    planned_end_time=VALUES(planned_end_time), is_core=VALUES(is_core),
-    completion_type=VALUES(completion_type), need_review=VALUES(need_review),
-    sort_order=VALUES(sort_order), update_time=NOW();
+ON DUPLICATE KEY UPDATE task_code=conf_task.task_code;
