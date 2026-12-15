@@ -203,6 +203,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
     public ConferenceRespDTO updateImportantDates(String conferenceKey, ConferenceImportantDatesReqDTO requestParam) {
         ConferenceDO conference = resolveConference(conferenceKey);
         conferencePermissionService.requireAtLeastRole(conference.getId(), ConferenceRole.COMMITTEE);
+        if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("归档后不可修改关键日期");
         validateImportantDates(requestParam);
 
         ConferenceDO update = new ConferenceDO();
@@ -371,6 +372,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
 
         conferencePermissionService.requireAtLeastRole(conferenceDO.getId(), ConferenceRole.COMMITTEE);
 
+        if ("ARCHIVED".equals(conferenceDO.getCurrentState())) throw new ClientException("归档会议的历史记录受保护，无法直接删除");
         Long confId = conferenceDO.getId();
 
         List<Long> taskLogIds = sysTaskLogMapper.selectList(

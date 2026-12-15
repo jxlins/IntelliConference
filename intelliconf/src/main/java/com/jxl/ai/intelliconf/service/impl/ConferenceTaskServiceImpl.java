@@ -667,6 +667,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             throw new ClientException("Conference not found");
         }
         conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.COMMITTEE);
+        if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("已归档会议不可重新生成或指派任务");
         return conference;
     }
 
@@ -1036,6 +1037,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         stageMapper.update(update, Wrappers.lambdaUpdate(ConfStageDO.class)
                 .eq(ConfStageDO::getId, stageId)
                 .eq(ConfStageDO::getConferenceId, conferenceId));
+        conferenceTaskMapper.syncConferenceState(conferenceId);
         return new StageProgressResult(progress, coreTasksCompleted);
     }
 
@@ -1104,6 +1106,10 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     }
 
     private ConfTaskInstanceDO requireTask(Long conferenceId, Long taskInstanceId) {
+        if (conferenceTaskMapper.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId, conferenceId).eq(ConfTaskDO::getId, taskInstanceId)) > 0) {
+            throw new ClientException("该编号属于阶段任务，请使用工作台的指派或审核操作");
+        }
         ConfTaskInstanceDO task = taskMapper.selectById(taskInstanceId);
         if (task == null || !conferenceId.equals(task.getConferenceId())) {
             throw new ClientException("事务不存在");

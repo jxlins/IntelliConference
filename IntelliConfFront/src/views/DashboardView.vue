@@ -580,9 +580,11 @@ const mailTask = computed(() => activeTask.value?.taskType === 'EMAIL' && active
 
 async function refreshWorkflow() {
   try {
-    const [response] = await Promise.all([
-      http.get(`/api/intelli-conf/v1/conference/${confId.value}/stages`), loadGeneratedTasks(),
+    const [response, conference] = await Promise.all([
+      http.get(`/api/intelli-conf/v1/conference/${confId.value}/stages`),
+      http.get(`/api/intelli-conf/v1/conference/${confId.value}`), loadGeneratedTasks(),
     ])
+    conferenceInfo.value = conference.data.data
     stages.value = response.data.data || []
   } catch { ElMessage.warning('操作已保存，请刷新页面查看最新进度') }
 }

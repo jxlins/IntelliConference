@@ -1,0 +1,184 @@
+package com.jxl.ai.intelliconf.core.workflow;
+
+import cn.hutool.core.bean.BeanUtil;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
+import com.jxl.ai.intelliconf.common.biz.user.UserContext;
+import com.jxl.ai.intelliconf.common.biz.user.UserInfoDTO;
+import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
+import com.jxl.ai.intelliconf.config.*;
+import com.jxl.ai.intelliconf.dao.entity.*;
+import com.jxl.ai.intelliconf.dao.mapper.*;
+import com.jxl.ai.intelliconf.dto.req.*;
+import com.jxl.ai.intelliconf.service.*;
+import com.jxl.ai.intelliconf.service.impl.*;
+import org.apache.ibatis.session.SqlSession;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+import java.util.List;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+@EnabledIfEnvironmentVariable(named="INTELLICONF_TEST_PORT", matches="[0-9]{4,5}")
+class LifecycleMysqlIT {
+    private JdbcTemplate db;
+    private SqlSession session;
+    private <T> T mapper(Class<T> type) { return session.getMapper(type); }
+
+    private void login(String id) {
+        UserContext.setUser(UserInfoDTO.builder().userId(id).username("test" + id).build());
+    }
+
+    @AfterEach void close() {
+        if (session != null) session.close();
+        UserContext.removeUser();
+    }
+
+    @Test void sevenStages() throws Exception {
+        var data = new DriverManagerDataSource("jdbc:mysql://127.0.0.1:" + System.getenv("INTELLICONF_TEST_PORT")
+                + "/workflow_test?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
+        db = new JdbcTemplate(data);
+        var schema = new ResourceDatabasePopulator(new FileSystemResource("../deploy/init/00_schema.sql"));
+        schema.setSqlScriptEncoding("UTF-8");
+        schema.execute(data);
+        new ConferenceTaskSchemaCompatibilityInitializer(db).run(null);
+        new ConferenceSetupSchemaCompatibilityInitializer(db).run(null);
+        new CommitteeInvitationSchemaCompatibilityInitializer(db).run(null);
+        new TaskMailPlanSchemaInitializer(db).run(null);
+        new ConferenceWorkflowTemplateInitializer(data,db).run(null);
+        var config = new MybatisConfiguration();
+        config.setMapUnderscoreToCamelCase(true);
+        config.setLocalCacheScope(org.apache.ibatis.session.LocalCacheScope.STATEMENT);
+        for (var type : List.of(ConferenceMapper.class, ConfTaskMapper.class, ConfTaskDefMapper.class,
+                ConfStageMapper.class, ConfStageDefMapper.class, ConfTaskAttachmentMapper.class, ConfTaskLogMapper.class,
+                ConfCommitteeRoleDefMapper.class, ConfMemberRoleMapper.class, ConfMemberInvitationMapper.class,
+                ConferenceMailAccountMapper.class, ConfTaskMailPlanMapper.class, UserMapper.class)) config.addMapper(type);
+        var factory = new MybatisSqlSessionFactoryBean();
+        factory.setConfiguration(config);
+        factory.setDataSource(data);
+        session = factory.getObject().openSession(true);
+        var conference = mapper(ConferenceMapper.class);
+        var tasks = mapper(ConfTaskMapper.class);
+        var stages = mapper(ConfStageMapper.class);
+        var roles = mapper(ConfMemberRoleMapper.class);
+        var definitions = mapper(ConfCommitteeRoleDefMapper.class);
+        var members = new ConferenceMemberRoleServiceImpl(conference, roles);
+        var permissions = new ConferencePermissionServiceImpl(conference);
+        var redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
+        var service = new ConferenceTaskServiceImpl(new TaskGate(tasks, mapper(ConferenceMailAccountMapper.class)),
+                mapper(ConfTaskMailPlanMapper.class), null, tasks, mapper(ConfTaskDefMapper.class), stages,
+                mapper(ConfStageDefMapper.class), conference, null, null, mapper(ConfTaskAttachmentMapper.class),
+                mapper(ConfTaskLogMapper.class), null, definitions, roles, null, members, permissions, redis);
+        login("1");
+        db.update("""
+                INSERT INTO conferences(id,title,short_name,create_user,create_time,del_flag,setup_status,
+                paper_submission_deadline,notification_of_acceptance,camera_ready_submission,early_bird_registration,
+                conference_start_date,conference_end_date)
+                VALUES(1,'Demo','DEMO','1','2024-01-01',0,'DATES_COMPLETED','2024-02-01','2024-03-01',
+                '2024-03-15','2024-04-01','2024-05-01','2024-05-03')
+                """);
+        var info = mock(ConferenceService.class);
+        when(info.resolveConference("DEMO")).thenAnswer(call -> conference.selectById(1L));
+        var setup = new ConferenceStageServiceImpl(members, info, permissions, conference,
+                mapper(ConfStageDefMapper.class), stages, service, redis);
+        var preview = setup.generateStagePreview("DEMO").stream()
+                .map(r -> BeanUtil.toBean(r, ConferenceStageGenerateReqDTO.class)).toList();
+        assertEquals(7, setup.confirmGenerateStages("DEMO",preview).size());
+        assertEquals(82, service.generateTasksForConference(1L,"1").size());
+        var invite = new CommitteeInvitationServiceImpl(conference,tasks,definitions,
+                mapper(ConfMemberInvitationMapper.class),roles,mapper(UserMapper.class),members,mock(EmailService.class));
+        var committeeId = db.queryForObject("SELECT id FROM conf_task WHERE task_code='CONFIRM_CONFERENCE_COMMITTEE'",Long.class);
+        assertFalse(service.getTaskSystemCheck(1L,committeeId,"1").getCanComplete());
+        long uid = 2;
+        for (String role : List.of("SECRETARY","GENERAL_CHAIR","PROGRAM_CHAIR")) {
+            String email = "demo"+uid+"@example.org";
+            db.update("INSERT INTO sys_user(id,username,password,email,del_flag) VALUES(?,?,?, ?,0)",uid,"test"+uid,"fixture",email);
+            var req = new CommitteeInvitationSaveReqDTO();
+            req.setInviteeEmail(email);
+            req.setRoleDefId(db.queryForObject("SELECT id FROM conf_committee_role_def WHERE role_code=?",Long.class,role));
+            req.setSourceTaskId(committeeId);
+            var id = invite.saveInvitation(1L,req,"1").getInvitationId();
+            invite.sendInvitation(1L,id,"1");
+            String token = db.queryForObject("SELECT invitation_token FROM conf_member_invitation WHERE id=?",String.class,id);
+            login(String.valueOf(uid));
+            invite.acceptInvitation(token,String.valueOf(uid));
+            login("1");
+            uid++;
+        }
+        assertTrue(service.getTaskSystemCheck(1L,committeeId,"1").getCanComplete());
+        var pick = new TaskAssignReqDTO();
+        pick.setAssigneeUserId(2L);
+        assertThrows(ClientException.class, () -> service.assignTask(1L,committeeId,"1",pick));
+        pick.setAssigneeUserId(3L);
+        service.assignTask(1L,committeeId,"1",pick);
+        assertEquals(1,service.listTaskAssigneeCandidates(1L,committeeId,"1").size());
+        assertThrows(ClientException.class, () -> service.assignTask(2L,committeeId,"1",pick));
+        db.update("""
+                INSERT INTO conference_mail_account(conference_id,provider_type,from_email,smtp_host,smtp_port,username,
+                password_cipher,enabled,last_test_status) VALUES(1,'SMTP','test@example.org','localhost',25,'test','fixture',1,'SUCCESS')
+                """);
+        var all = service.generateTasksForConference(1L,"1");
+        assertEquals(82, all.size());
+        assertEquals("CONCLUDING",conference.selectById(1L).getCurrentState());
+        var first = all.get(0).getTaskId();
+        var second = all.get(1).getTaskId();
+        db.update("INSERT INTO conf_task_dep(conference_id,from_task_id,to_task_id) VALUES(1,?,?)", first,second);
+        assertEquals(1,tasks.outstandingDependencies(1L, second));
+        assertThrows(ClientException.class, () -> service.completeTask(1L,second,"1",new TaskCompleteReqDTO()));
+        assertThrows(ClientException.class, () -> service.transferTask(1L,first,"1",new TaskActionReqDTO()));
+        assertThrows(ClientException.class, () -> invite.deleteInvitationAndMember(1L,
+                db.queryForObject("SELECT id FROM conf_member_invitation WHERE accepted_user_id=3",Long.class),"1"));
+        assertEquals(3L,tasks.selectById(committeeId).getPrincipalUserId());
+        for (var row : all) {
+            var id = row.getTaskId();
+            var task = tasks.selectById(id);
+            if (TaskGate.sendsMail(task)) {
+                db.update("""
+                        INSERT INTO conf_task_mail_plan(conference_id,task_id,target_role,subject,content_body,planned_send_time,
+                        status,recipient_count,success_count,fail_count,generated_at,created_at,updated_at)
+                        VALUES(1,?,'AUTHOR','demo','demo',NOW(),'SENT',1,1,0,NOW(),NOW(),NOW())
+                        """,id);
+                service.finishMailTask(1L,id);
+                continue;
+            }
+            var command = new TaskCompleteReqDTO();
+            command.setCompletionDesc("Fixture checked");
+            if ("FILE_UPLOAD".equals(task.getCompletionType()) || EvidenceCheck.supports(task.getTaskCode())) {
+                assertThrows(ClientException.class, () -> service.completeTask(1L,id,"1",command));
+                db.update("""
+                        INSERT INTO conf_task_attachment(conference_id,task_id,file_name,file_url,file_size,uploaded_by,
+                        process_type,process_status,success_count) VALUES(1,?,'demo','fixture',10,2,'POTENTIAL_AUTHOR_IMPORT','SUCCESS',1)
+                        """,id);
+                command.setEvidenceId(db.queryForObject("SELECT id FROM conf_task_attachment WHERE task_id=?",Long.class,id));
+            }
+            var result = service.completeTask(1L,id,"1",command);
+            if ("PENDING_REVIEW".equals(result.getTaskStatus())) {
+                assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"1",true,"self"));
+                login("3");
+                if (id.equals(committeeId)) {
+                    service.reviewGeneratedTask(1L,id,"3",false,"please recheck");
+                    login("1");
+                    service.completeTask(1L,id,"1",command);
+                    login("3");
+                }
+                service.reviewGeneratedTask(1L,id,"3",true,"checked");
+                login("1");
+            }
+            assertEquals("COMPLETED",tasks.selectById(id).getTaskStatus(),task.getTaskCode());
+            assertThrows(ClientException.class, () -> service.completeTask(1L,id,"1",command));
+        }
+        assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE task_status='COMPLETED'",Integer.class));
+        assertEquals(7,db.queryForObject("SELECT COUNT(*) FROM conf_stage WHERE stage_status='COMPLETED' AND progress=100",Integer.class));
+        assertEquals("ARCHIVED",conference.selectById(1L).getCurrentState());
+        assertEquals(0,tasks.outstandingDependencies(1L, second));
+        assertThrows(ClientException.class, () -> service.assignTask(1L,committeeId,"1",pick));
+        assertThrows(ClientException.class, () -> setup.confirmGenerateStages("DEMO",preview));
+    }
+}

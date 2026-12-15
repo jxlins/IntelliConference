@@ -238,6 +238,6 @@ FROM (
     JOIN conf_stage si ON si.conference_id = c.id
     JOIN conf_stage_def sd ON sd.id = si.stage_def_id AND sd.status = 1
     JOIN conf_task_def d ON d.stage_def_id = sd.id AND d.status = 1
-    WHERE c.del_flag = 0 AND c.setup_status = 'TASK_GENERATED'
+    WHERE c.del_flag = 0 AND c.setup_status = 'TASK_GENERATED' AND COALESCE(c.current_state, '') <> 'ARCHIVED'
 ) q
 ON DUPLICATE KEY UPDATE task_code=conf_task.task_code;

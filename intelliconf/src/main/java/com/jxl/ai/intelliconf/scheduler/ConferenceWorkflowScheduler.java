@@ -43,6 +43,7 @@ public class ConferenceWorkflowScheduler {
         Date now = new Date();
         Set<Long> changedConferenceIds = activateDueTasks(now);
         changedConferenceIds.addAll(synchronizeStages(now));
+        changedConferenceIds.forEach(taskMapper::syncConferenceState);
         changedConferenceIds.forEach(this::evictConferenceCache);
         if (!changedConferenceIds.isEmpty()) {
             log.info("[ConferenceWorkflowScheduler] synchronized conference workflows, count={}", changedConferenceIds.size());

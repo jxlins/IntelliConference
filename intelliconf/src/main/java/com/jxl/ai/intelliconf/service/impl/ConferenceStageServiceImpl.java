@@ -166,6 +166,7 @@ public class ConferenceStageServiceImpl implements ConferenceStageService {
     private ConferenceDO prepareConference(String conferenceKey) {
         ConferenceDO conference = conferenceService.resolveConference(conferenceKey);
         conferencePermissionService.requireAtLeastRole(conference.getId(), ConferenceRole.COMMITTEE);
+        if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("归档后不可重排阶段");
         if (!importantDatesCompleted(conference)) {
             throw new ClientException("Important dates must be completed before generating stages");
         }

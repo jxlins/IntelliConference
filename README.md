@@ -24,6 +24,8 @@ IntelliConference/
 
 ## 开发入口
 
+[会议主流程验收与存量升级说明](docs/WORKFLOW_ACCEPTANCE.md)
+
 后续迭代以 [全生命周期开发路线与进度](docs/ROADMAP.md) 为准。每项功能同步更新验收记录并单独提交。
 
 - [开发进度与后续方案](docs/开发进度与后续方案.md) · [七阶段流程](intelliconf/docs/CONFERENCE_WORKFLOW.md) · [人员导入](docs/PARTICIPANT_IMPORT.md)

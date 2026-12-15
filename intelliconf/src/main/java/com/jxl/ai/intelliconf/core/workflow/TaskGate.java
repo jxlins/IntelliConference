@@ -42,6 +42,9 @@ public class TaskGate {
         if (task.getPlannedStartTime() != null && now.before(task.getPlannedStartTime())) {
             throw new ClientException("尚未到计划开始时间");
         }
+        if (task.getId() != null && tasks.outstandingDependencies(task.getConferenceId(), task.getId()) > 0) {
+            throw new ClientException("仍有必需前置任务未完成，或等待期尚未结束");
+        }
         String previous = PREVIOUS.get(task.getTaskCode());
         if (previous != null) {
             var before = tasks.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
