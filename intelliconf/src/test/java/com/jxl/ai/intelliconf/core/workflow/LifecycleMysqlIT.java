@@ -201,6 +201,18 @@ class LifecycleMysqlIT {
         planner.apply(2,"1",firstPlan);
         assertThrows(ClientException.class, () -> planner.apply(2,"1",firstPlan));
         assertEquals(1,planner.get(2,"1").revision());
+        var records = new com.jxl.ai.intelliconf.core.data.Operations(db,members);
+        var budget = new com.jxl.ai.intelliconf.core.data.Operations.Entry("BUDGET","B1","venue",
+                "CONFIRMED","","",null,null,"USD",java.math.BigDecimal.TEN,"approved",0);
+        assertEquals(1,tasks.unresolvedRecords(2L,"BUDGET"));
+        login("3");
+        assertThrows(ClientException.class, () -> records.save(2L,"3",budget));
+        login("1");
+        records.save(2L,"1",budget);
+        assertEquals(0,tasks.unresolvedRecords(2L,"BUDGET"));
+        assertThrows(ClientException.class, () -> records.save(2L,"1",budget));
+        assertTrue(records.list(1L,"1").isEmpty());
+        assertEquals(1,records.list(2L,"1").size());
         new ConferenceWorkflowTemplateInitializer(data,db).run(null);
         assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2",Integer.class));
         dates.put("submission","2027-03-01T18:00");

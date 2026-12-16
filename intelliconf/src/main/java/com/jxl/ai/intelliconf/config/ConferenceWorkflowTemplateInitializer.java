@@ -32,6 +32,7 @@ public class ConferenceWorkflowTemplateInitializer implements ApplicationRunner 
         }
         ResourceDatabasePopulator populator = new ResourceDatabasePopulator(
                 new ClassPathResource("database/conf_workflow_profile.sql"),
+                new ClassPathResource("database/conf_operation.sql"),
                 new ClassPathResource("database/conf_workflow_task_seed.sql")
         );
         populator.setSqlScriptEncoding("UTF-8");

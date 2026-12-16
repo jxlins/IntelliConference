@@ -579,6 +579,11 @@ async function assignCurrentTask() {
 }
 
 const reviewComment = ref('')
+const recordTypes: Record<string,string> = {
+  PLAN_BUDGET:'BUDGET', VENUE_CONTRACT:'VENUE', CONFIRM_KEYNOTE_SPEAKERS:'GUEST',
+  SPONSOR_AGREEMENT:'SPONSOR', IMPORT_EXTERNAL_RESULTS:'RESULT', CLOSE_CONFERENCE_PROJECT:'DELIVERY',
+  SETTLE_CONFERENCE_FINANCES:'EXPENSE', FOLLOW_UP_SPONSORS:'SPONSOR', CONFIRM_VENUE_AND_ROOMS:'VENUE',
+}
 const pendingReview = computed(() => activeTask.value?.taskStatus === 'PENDING_REVIEW')
 const mailTask = computed(() => activeTask.value?.taskType === 'EMAIL' && activeTask.value.taskCode !== 'PREPARE_DECISION_EMAILS')
 
@@ -847,6 +852,10 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             <span>提交时间：{{ formatDateTime(activeTask.submittedAt) }}</span>
           </div>
 
+          <el-button v-if="canAssignFromList && recordTypes[activeTask.taskCode]" type="primary" plain
+            @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
+            核对会务台账
+          </el-button>
           <ToolHistory v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />

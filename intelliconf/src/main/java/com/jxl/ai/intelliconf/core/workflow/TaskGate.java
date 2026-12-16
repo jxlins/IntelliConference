@@ -18,7 +18,13 @@ public class TaskGate {
     private final ConferenceMailAccountMapper accounts;
 
     // Only hard prerequisites belong here. Stages may overlap.
+    private static final Map<String,String> RECORDS = Map.of(
+            "PLAN_BUDGET","BUDGET","VENUE_CONTRACT","VENUE","CONFIRM_KEYNOTE_SPEAKERS","GUEST",
+            "SPONSOR_AGREEMENT","SPONSOR","IMPORT_EXTERNAL_RESULTS","RESULT","CLOSE_CONFERENCE_PROJECT","DELIVERY");
+
     private static final Map<String, String> PREVIOUS = Map.ofEntries(
+            Map.entry("IMPORT_EXTERNAL_RESULTS","HANDOVER_BATCH"),
+            Map.entry("ACK_RESULTS","IMPORT_EXTERNAL_RESULTS"),
             Map.entry("REVIEW_CFP", "DRAFT_CFP"),
             Map.entry("PUBLISH_CFP", "REVIEW_CFP"),
             Map.entry("SEND_FIRST_CFP_EMAIL", "PUBLISH_CFP"),
@@ -44,6 +50,10 @@ public class TaskGate {
         }
         if (task.getId() != null && tasks.outstandingDependencies(task.getConferenceId(), task.getId()) > 0) {
             throw new ClientException("仍有必需前置任务未完成，或等待期尚未结束");
+        }
+        String kind = RECORDS.get(task.getTaskCode());
+        if (kind != null && tasks.unresolvedRecords(task.getConferenceId(),kind)>0) {
+            throw new ClientException("请先由组织者在会务台账确认对应记录，且不得有待办项");
         }
         String previous = PREVIOUS.get(task.getTaskCode());
         if (previous != null) {

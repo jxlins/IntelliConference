@@ -4,6 +4,7 @@ export type ConferenceRouteName =
   | 'Dashboard'
   | 'ToolCenter'
   | 'PaperLedger'
+  | 'Operations'
   | 'ConferenceInfo'
   | 'ConferenceSetup'
   | 'ConferenceCommitteeInit'

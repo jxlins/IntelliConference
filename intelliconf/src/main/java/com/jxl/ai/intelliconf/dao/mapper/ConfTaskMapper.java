@@ -10,6 +10,15 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface ConfTaskMapper extends BaseMapper<ConfTaskDO> {
     @Select("""
+            SELECT COUNT(*) FROM conf_workflow_profile p WHERE p.conference_id=#{id}
+              AND (NOT EXISTS (SELECT 1 FROM conf_operation o WHERE o.conference_id=p.conference_id
+                  AND o.kind=#{kind} AND o.state='CONFIRMED')
+                OR EXISTS (SELECT 1 FROM conf_operation o WHERE o.conference_id=p.conference_id
+                  AND o.kind=#{kind} AND o.state='OPEN'))
+            """)
+    int unresolvedRecords(@Param("id") Long id, @Param("kind") String kind);
+
+    @Select("""
             SELECT COUNT(*) FROM conf_task_dep d
             LEFT JOIN conf_task prior ON prior.conference_id = d.conference_id AND prior.id = d.from_task_id
             WHERE d.conference_id = #{conferenceId} AND d.to_task_id = #{taskId} AND d.is_required = 1
