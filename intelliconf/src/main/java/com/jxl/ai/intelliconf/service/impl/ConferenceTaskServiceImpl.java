@@ -435,6 +435,38 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     @Override
     @Transactional
+    public void waiveTask(Long conferenceId, Long taskId, String actor, String reason) {
+        memberRoleService.requireOrganizer(conferenceId,actor);
+        if (!StringUtils.hasText(reason) || reason.length()>400) throw new ClientException("请提供不超过400字的不适用原因");
+        var task=conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId,conferenceId).eq(ConfTaskDO::getId,taskId).last("for update"));
+        if (task==null || !assignable(task) || !Integer.valueOf(0).equals(task.getIsCore())) {
+            throw new ClientException("仅未完成、非核心且未送审的任务允许标为不适用");
+        }
+        if (TaskGate.sendsMail(task)) {
+            var plan=mailPlans.selectOne(Wrappers.query(new com.jxl.ai.intelliconf.dao.entity.ConfTaskMailPlanDO())
+                    .eq("conference_id",conferenceId).eq("task_id",taskId).last("for update"));
+            if (plan!=null) {
+                if (Set.of("SENT","SENDING","UNCERTAIN","PARTIAL").contains(plan.getStatus()))
+                    throw new ClientException("请先核对邮件执行结果");
+                plan.setStatus("CANCELLED");
+                plan.setErrorMessage(reason);
+                mailPlans.updateById(plan);
+            }
+        }
+        Date now=new Date();
+        Long operator=parseLongSafely(actor);
+        conferenceTaskMapper.update(null,Wrappers.lambdaUpdate(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId,conferenceId).eq(ConfTaskDO::getId,taskId)
+                .set(ConfTaskDO::getTaskStatus,"CANCELLED").set(ConfTaskDO::getCompletionDesc,reason)
+                .set(ConfTaskDO::getUpdateTime,now));
+        writeGeneratedTaskLog(conferenceId,taskId,"WAIVE",task.getTaskStatus(),"CANCELLED",reason,operator,resolveOperatorName(),now);
+        recalculateStageProgress(conferenceId,task.getStageId(),operator,now);
+        evictGeneratedTaskCacheAfterCommit(conferenceId);
+    }
+
+    @Override
+    @Transactional
     public void finishMailTask(Long conferenceId, Long taskId) {
         var task = requireGeneratedTask(conferenceId, taskId);
         if (!TaskGate.sendsMail(task) || !assignable(task)) return;
@@ -985,6 +1017,11 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     }
 
     private TaskSystemCheckRespDTO buildSystemCheckResp(ConfTaskDO task, String currentUserId) {
+        if ("TRACK_AUTHOR_REGISTRATION".equals(task.getTaskCode()) && taskGate.usesLedger(task.getConferenceId())) {
+            String issue=taskGate.coverageIssue(task.getConferenceId());
+            return TaskSystemCheckRespDTO.builder().taskCode(task.getTaskCode()).checkType("SYSTEM_CHECK")
+                    .message(issue==null ? "每篇录用稿均有有效注册" : issue).canComplete(issue==null).build();
+        }
         if (!ConferenceTaskConstant.TASK_CODE_CONFIRM_CONFERENCE_COMMITTEE.equals(task.getTaskCode())) {
             Long conferenceId = task.getConferenceId();
             ConfTaskAttachmentDO latest = taskAttachmentMapper.selectOne(Wrappers.lambdaQuery(ConfTaskAttachmentDO.class)

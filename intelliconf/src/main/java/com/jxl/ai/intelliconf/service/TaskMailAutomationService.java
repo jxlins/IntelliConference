@@ -42,6 +42,7 @@ public class TaskMailAutomationService {
 
     private static final int GENERATE_AHEAD_DAYS = 7;
 
+    private final com.jxl.ai.intelliconf.core.data.RegistrationService registrations;
     private final TaskGate gate;
     private final ConferenceTaskService workflow;
     private final ConfTaskMailPlanMapper planMapper;
@@ -215,7 +216,7 @@ public class TaskMailAutomationService {
         if (count != null && count > 0) return false;
         ConferenceDO conference = conferenceMapper.selectById(task.getConferenceId());
         String targetRole = resolveTargetRole(task.getTaskCode());
-        List<ContactDTO> recipients = memberService.getParticipantsByRole(task.getConferenceId(), targetRole);
+        List<ContactDTO> recipients = targets(task.getConferenceId(), targetRole);
         Date now = new Date();
         String conferenceName = conference == null ? "本次会议" : conference.getTitle();
         MailContent content = resolveContent(conference, task, targetRole);
@@ -326,9 +327,16 @@ public class TaskMailAutomationService {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 
+    private List<ContactDTO> targets(Long conferenceId,String role) {
+        if ("ACCEPTED_AUTHOR".equals(role) && registrations.configured(conferenceId)) {
+            return registrations.reminders(conferenceId);
+        }
+        return memberService.getParticipantsByRole(conferenceId,role);
+    }
+
     private Map<String, ContactDTO> addresses(ConfTaskMailPlanDO plan) {
         Map<String, ContactDTO> result = new LinkedHashMap<>();
-        var contacts = memberService.getParticipantsByRole(plan.getConferenceId(), plan.getTargetRole());
+        var contacts = targets(plan.getConferenceId(), plan.getTargetRole());
         if (contacts != null) for (var contact : contacts) {
             if (StringUtils.hasText(contact.getEmail())) result.putIfAbsent(normalize(contact.getEmail()), contact);
         }
@@ -416,7 +424,7 @@ public class TaskMailAutomationService {
 
     private TaskMailPlanRespDTO toResp(ConfTaskMailPlanDO plan) {
         ConfTaskDO task = taskMapper.selectById(plan.getTaskId());
-        List<ContactDTO> recipients = memberService.getParticipantsByRole(plan.getConferenceId(), plan.getTargetRole());
+        List<ContactDTO> recipients = targets(plan.getConferenceId(), plan.getTargetRole());
         return TaskMailPlanRespDTO.builder()
                 .planId(plan.getId()).conferenceId(plan.getConferenceId()).taskId(plan.getTaskId())
                 .taskCode(task == null ? null : task.getTaskCode()).taskName(task == null ? null : task.getTaskName())

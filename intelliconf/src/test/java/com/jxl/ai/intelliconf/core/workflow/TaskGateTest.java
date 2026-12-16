@@ -22,7 +22,7 @@ class TaskGateTest {
 
     @Test void respectsPrerequisitesAndTime() {
         var mapper = mock(ConfTaskMapper.class);
-        var gate = new TaskGate(mapper,null);
+        var gate = new TaskGate(null,mapper,null);
         var task = ConfTaskDO.builder().conferenceId(7L).taskCode("PUBLISH_CFP").plannedStartTime(new Date(20)).build();
         assertThrows(ClientException.class, () -> gate.check(task, new Date(19)));
         verifyNoInteractions(mapper);

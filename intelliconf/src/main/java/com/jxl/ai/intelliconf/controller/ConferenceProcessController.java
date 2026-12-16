@@ -169,6 +169,13 @@ public class ConferenceProcessController {
         return Results.success(conferenceTaskService.completeTask(conferenceId, taskInstanceId, currentUserId(), reqDTO));
     }
 
+    @PostMapping("/api/conferences/{conferenceId}/tasks/{taskId}/waive")
+    public Result<Void> waive(@PathVariable Long conferenceId, @PathVariable Long taskId,
+                              @RequestBody TaskActionReqDTO request) {
+        conferenceTaskService.waiveTask(conferenceId,taskId,currentUserId(),request.getComment());
+        return Results.success();
+    }
+
     public record Review(Boolean approve, String comment) {}
 
     @PostMapping("/api/conferences/{conferenceId}/tasks/{taskId}/review")

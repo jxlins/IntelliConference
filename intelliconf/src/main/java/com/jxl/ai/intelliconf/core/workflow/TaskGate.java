@@ -14,7 +14,11 @@ import java.util.*;
 @Component
 @RequiredArgsConstructor
 public class TaskGate {
+    private final com.jxl.ai.intelliconf.core.data.RegistrationService registrations;
     private final ConfTaskMapper tasks;
+    public String coverageIssue(Long id) { return registrations.coverageIssue(id); }
+    public boolean usesLedger(Long id) { return registrations.configured(id); }
+
     private final ConferenceMailAccountMapper accounts;
 
     // Only hard prerequisites belong here. Stages may overlap.
@@ -50,6 +54,10 @@ public class TaskGate {
         }
         if (task.getId() != null && tasks.outstandingDependencies(task.getConferenceId(), task.getId()) > 0) {
             throw new ClientException("仍有必需前置任务未完成，或等待期尚未结束");
+        }
+        if ("TRACK_AUTHOR_REGISTRATION".equals(task.getTaskCode()) && usesLedger(task.getConferenceId())) {
+            String issue=coverageIssue(task.getConferenceId());
+            if (issue!=null) throw new ClientException(issue);
         }
         String kind = RECORDS.get(task.getTaskCode());
         if (kind != null && tasks.unresolvedRecords(task.getConferenceId(),kind)>0) {

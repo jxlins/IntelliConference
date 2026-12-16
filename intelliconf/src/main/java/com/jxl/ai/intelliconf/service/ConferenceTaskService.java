@@ -26,6 +26,7 @@ public interface ConferenceTaskService {
     void startTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskActionReqDTO command);
     TaskCompleteRespDTO completeTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskCompleteReqDTO command);
     void applyPlannedTasks(Long id, String actor, List<com.jxl.ai.intelliconf.core.workflow.OrganizerPlan.Item> items);
+    void waiveTask(Long conferenceId, Long taskId, String actor, String reason);
     void finishMailTask(Long conferenceId, Long taskId);
     void reviewGeneratedTask(Long conferenceId, Long taskId, String actor, boolean approve, String comment);
     void transferTask(Long conferenceId, Long taskInstanceId, String currentUserId, TaskActionReqDTO command);

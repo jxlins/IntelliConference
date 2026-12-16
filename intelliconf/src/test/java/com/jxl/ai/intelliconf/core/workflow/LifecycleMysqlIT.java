@@ -72,7 +72,8 @@ class LifecycleMysqlIT {
         var members = new ConferenceMemberRoleServiceImpl(conference, roles);
         var permissions = new ConferencePermissionServiceImpl(conference);
         var redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
-        var service = new ConferenceTaskServiceImpl(new TaskGate(tasks, mapper(ConferenceMailAccountMapper.class)),
+        var registrations = new com.jxl.ai.intelliconf.core.data.RegistrationService(db,members);
+        var service = new ConferenceTaskServiceImpl(new TaskGate(registrations,tasks, mapper(ConferenceMailAccountMapper.class)),
                 mapper(ConfTaskMailPlanMapper.class), null, tasks, mapper(ConfTaskDefMapper.class), stages,
                 mapper(ConfStageDefMapper.class), conference, null, null, mapper(ConfTaskAttachmentMapper.class),
                 mapper(ConfTaskLogMapper.class), null, definitions, roles, null, members, permissions, redis);
@@ -201,6 +202,10 @@ class LifecycleMysqlIT {
         planner.apply(2,"1",firstPlan);
         assertThrows(ClientException.class, () -> planner.apply(2,"1",firstPlan));
         assertEquals(1,planner.get(2,"1").revision());
+        var optional = db.queryForObject("SELECT id FROM conf_task WHERE conference_id=2 AND is_core=0 LIMIT 1",Long.class);
+        var mandatory = db.queryForObject("SELECT id FROM conf_task WHERE conference_id=2 AND is_core=1 LIMIT 1",Long.class);
+        assertThrows(ClientException.class, () -> service.waiveTask(2L,mandatory,"1","skip"));
+        assertThrows(ClientException.class, () -> service.waiveTask(2L,optional,"1"," "));
         var records = new com.jxl.ai.intelliconf.core.data.Operations(db,members);
         var budget = new com.jxl.ai.intelliconf.core.data.Operations.Entry("BUDGET","B1","venue",
                 "CONFIRMED","","",null,null,"USD",java.math.BigDecimal.TEN,"approved",0);
@@ -230,9 +235,38 @@ class LifecycleMysqlIT {
                 .findFirst().orElseThrow().end().toInstant().toString());
         assertFalse(mixed.items().stream().anyMatch(i -> i.code().equals("SEND_REVIEW_INVITATIONS")));
         planner.apply(2,"1",hybrid);
+        db.update("INSERT INTO conf_contact_pool(id,owner_org_id,name,email) VALUES(101,1,'Demo','demo@example.org')");
+        db.update("INSERT INTO conf_member(conf_id,contact_id,role) VALUES(2,101,'AUTHOR')");
+        for (String paper : List.of("P1","P2","P3")) {
+            db.update("INSERT INTO conf_paper(conference_id,paper_no,title,decision,imported_by) VALUES(2,?,'Example',?,'1')",
+                    paper,paper.equals("P3") ? "WITHDRAWN" : "ACCEPTED");
+            db.update("INSERT INTO conf_paper_author VALUES(2,?,1,101)",paper);
+        }
+        assertEquals(2, registrations.gaps(2).size());
+        assertEquals(1, registrations.reminders(2).size());
+        var paid = new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration("demo@example.org","Demo",
+                "PAID","USD",java.math.BigDecimal.TEN,"receipt",List.of("P1","P2"),0,null);
+        assertThrows(ClientException.class, () -> registrations.save(1,"1",paid));
+        login("3");
+        assertThrows(ClientException.class, () -> registrations.save(2,"3",paid));
+        login("1");
+        registrations.save(2,"1",paid);
+        assertThrows(ClientException.class, () -> registrations.save(2,"1",paid));
+        assertTrue(registrations.reminders(2).isEmpty());
+        assertNull(registrations.coverageIssue(2));
+        registrations.checkIn(2,"1",paid.email());
+        assertThrows(ClientException.class, () -> registrations.checkIn(2,"1",paid.email()));
+        registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
+                paid.email(),"Demo","REFUNDED","USD",paid.amount(),"refund",paid.papers(),2,null));
+        assertEquals(2,registrations.gaps(2).size());
+        registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
+                "guest@example.org","Guest","WAIVED","USD",java.math.BigDecimal.ZERO,"approved",List.of(),0,null));
+        assertEquals(2,registrations.ledger(2,"1").rows().size());
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
         planner.apply(2,"1",new PlanService.Profile(2,online));
         assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
+        service.waiveTask(2L,optional,"1","not required");
+        assertEquals("CANCELLED",tasks.selectById(optional).getTaskStatus());
         assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=1 AND task_status='COMPLETED'",Integer.class));
     }
 }

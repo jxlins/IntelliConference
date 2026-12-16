@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, Tickets, User, UserFilled } from '@element-plus/icons-vue'
-import { ElMessage, type UploadRequestOptions } from 'element-plus'
+import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
 import http from '../core/workflowHttp'
 import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
@@ -598,6 +598,20 @@ async function refreshWorkflow() {
   } catch { ElMessage.warning('操作已保存，请刷新页面查看最新进度') }
 }
 
+async function waiveTask() {
+  const task = activeTask.value
+  const id = conferenceInfo.value?.id
+  if (!task || !id) return
+  const answer = await ElMessageBox.prompt('将取消该任务及未发送计划，不计为完成。请填写不适用原因。','确认不适用',
+    { inputPattern:/\S/,inputErrorMessage:'请填写原因', confirmButtonText:'确认',cancelButtonText:'返回' }).catch(() => null)
+  if (!answer) return
+  try {
+    await http.post(`/api/conferences/${id}/tasks/${task.taskId}/waive`,{comment:answer.value})
+    taskDrawerVisible.value = false
+    await refreshWorkflow()
+  } catch(e:any) { ElMessage.error(e.response?.data?.message || e.message) }
+}
+
 async function reviewCurrentTask(approve: boolean) {
   if (!activeTask.value?.canReview || !conferenceInfo.value || !reviewComment.value.trim()) return
   completingTask.value = true
@@ -856,6 +870,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
             核对会务台账
           </el-button>
+          <el-button v-if="canAssignFromList && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+            @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
           <ToolHistory v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
@@ -957,6 +973,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           </div>
           <div class="drawer-actions">
             <el-button @click="taskDrawerVisible = false">关闭</el-button>
+            <el-button v-if="canAssignFromList && activeTask.isCore === 0 && isOpen(activeTask) && !pendingReview" @click="waiveTask">不适用</el-button>
             <template v-if="pendingReview && activeTask.canReview">
               <el-button type="danger" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(false)">退回</el-button>
               <el-button type="success" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(true)">审核通过</el-button>
