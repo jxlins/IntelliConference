@@ -18,6 +18,12 @@ public class ReviewController {
         return Results.success(service.board(id, UserContext.getUserId()));
     }
 
+    @PostMapping("/decisions")
+    public Result<Void> decide(@PathVariable long id, @RequestBody @Valid ReviewService.DecisionAction command) {
+        service.decide(id, UserContext.getUserId(), command);
+        return Results.success();
+    }
+
     @PostMapping("/assignments")
     public Result<Void> change(@PathVariable long id, @RequestBody @Valid ReviewService.Change change) {
         service.change(id, UserContext.getUserId(), change);

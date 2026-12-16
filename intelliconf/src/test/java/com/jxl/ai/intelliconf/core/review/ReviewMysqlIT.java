@@ -21,7 +21,7 @@ class ReviewMysqlIT {
         var source = new DriverManagerDataSource("jdbc:mysql://127.0.0.1:" + System.getenv("INTELLICONF_TEST_PORT")
                 + "/review_test?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
         for (String file : List.of("conferences","conf_member","conf_contact_pool","conf_paper",
-                "conf_paper_review","conf_paper_review")) {
+                "conf_paper_review","conf_paper_review","conf_paper_decision","conf_paper_decision")) {
             new ResourceDatabasePopulator(new ClassPathResource("database/" + file + ".sql")).execute(source);
         }
         var db = new JdbcTemplate(source);
@@ -49,8 +49,27 @@ class ReviewMysqlIT {
         service.change(1,"42",assign);
         assertThrows(ClientException.class, () -> service.change(1,"42",assign));
         assertEquals(1, service.board(1,"42").reviewers().stream().mapToInt(ReviewService.Reviewer::workload).sum());
+        var accept = new ReviewService.DecisionAction("P1",0,"ACCEPTED","recommended");
+        assertThrows(ClientException.class, () -> service.decide(1,"42",accept));
         service.change(1,"42",new ReviewService.Change("P1",3,"COMPLETED",null,"clear"));
         assertEquals("COMPLETED", service.assignments(1).get(0).state());
+        when(roles.hasRole(1L,"43","PROGRAM_CHAIR")).thenReturn(true);
+        assertThrows(ClientException.class, () -> service.decide(2,"42",accept));
+        service.decide(1,"42",accept);
+        var approval = new ReviewService.DecisionAction("P1",1,"APPROVE","confirmed");
+        assertThrows(ClientException.class, () -> service.decide(1,"42",approval));
+        assertThrows(ClientException.class, () -> service.decide(1,"99",approval));
+        service.decide(1,"43",new ReviewService.DecisionAction("P1",1,"RETURN","explain"));
+        assertEquals("PENDING",service.board(1,"42").papers().get(0).decision());
+        service.decide(1,"42",new ReviewService.DecisionAction("P1",1,"ACCEPTED","revised"));
+        assertThrows(ClientException.class, () -> service.decide(1,"43",approval));
+        service.decide(1,"43",new ReviewService.DecisionAction("P1",2,"APPROVE","confirmed"));
+        assertEquals("ACCEPTED",service.board(1,"42").papers().get(0).decision());
+        service.decide(1,"42",new ReviewService.DecisionAction("P1",2,"WITHDRAWN","author request"));
+        service.decide(1,"43",new ReviewService.DecisionAction("P1",3,"APPROVE","confirmed"));
+        assertEquals("WITHDRAWN",service.board(1,"42").papers().get(0).decision());
+        assertEquals(3,service.board(1,"42").decisions().size());
+        assertEquals("PENDING",db.queryForObject("SELECT decision FROM conf_paper WHERE conference_id=2",String.class));
         db.update("UPDATE conferences SET current_state='ARCHIVED' WHERE id=1");
         assertThrows(ClientException.class, () -> service.change(1,"42",assign));
     }

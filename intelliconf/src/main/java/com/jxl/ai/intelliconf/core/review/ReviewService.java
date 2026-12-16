@@ -22,7 +22,12 @@ public class ReviewService {
                              LocalDate due, String note, String warning) {}
     public record Submission(String number, String title, String decision) {}
     public record Board(List<Submission> papers, List<Reviewer> reviewers, List<Assignment> assignments,
-                        boolean organizer, boolean archived) {}
+                        boolean organizer, boolean archived, List<Decision> decisions) {}
+    public record Decision(String number, int revision, String previous, String proposed, String proposer,
+                           String reason, String state, String submitted, String checker, String comment,
+                           String checked, boolean mayCheck) {}
+    public record DecisionAction(@NotBlank @Size(max=80) String number, @NotNull @PositiveOrZero Integer revision,
+                                 @NotBlank String action, @NotBlank @Size(max=2000) String note) {}
     public record Change(@NotBlank @Size(max=80) String number, @Positive long reviewerId,
                          @NotBlank String state, LocalDate due, @Size(max=2000) String note) {}
 
@@ -49,7 +54,7 @@ public class ReviewService {
                     WHERE m.contact_id=c.id AND m.conf_id=? AND m.role='REVIEWER') ORDER BY c.name,c.id
                 """, (r,i) -> new Reviewer(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getInt(5)), id,id);
         boolean archived = "ARCHIVED".equals(db.queryForObject("SELECT current_state FROM conferences WHERE id=?",String.class,id));
-        return new Board(papers, reviewers, assignments(id), members.isOrganizer(id,actor), archived);
+        return new Board(papers, reviewers, assignments(id), members.isOrganizer(id,actor), archived, decisions(id,actor));
     }
 
     // Recheck membership and conflicts against the current roster, including after an assignment.
@@ -81,6 +86,8 @@ public class ReviewService {
         authorize(id, actor, true);
         String number = change.number();
         if (!"PENDING".equals(decision(id,number))) throw new ClientException("只可处理待决议稿件");
+        if (db.queryForObject("SELECT COUNT(*) FROM conf_paper_decision WHERE conference_id=? AND paper_no=? AND state='SUBMITTED'",
+                Integer.class,id,number) > 0) throw new ClientException("决议复核中，如需更改评审请先退回决议");
         String note = Objects.toString(change.note(),"").strip();
         long reviewer = change.reviewerId();
         String next = change.state();
@@ -112,6 +119,72 @@ public class ReviewService {
             if (!row.warning().isEmpty()) throw new ClientException(row.warning() + "，请更换审稿人");
         }
         event(id,number,actor,next,"审稿人 #" + reviewer + " " + note);
+    }
+
+    private List<Decision> decisions(long id, String actor) {
+        return db.query("""
+                SELECT paper_no,revision,previous_result,proposed_result,proposer,reason,state,proposed_at,
+                       checked_by,check_note,checked_at FROM conf_paper_decision
+                WHERE conference_id=? ORDER BY revision DESC
+                """, (r,i) -> new Decision(r.getString(1),r.getInt(2),r.getString(3),r.getString(4),r.getString(5),
+                r.getString(6),r.getString(7),r.getString(8),r.getString(9),r.getString(10),r.getString(11),
+                "SUBMITTED".equals(r.getString(7)) && !actor.equals(r.getString(5))),id);
+    }
+
+    private void requireReviews(long id, String number, String result) {
+        if ("WITHDRAWN".equals(result)) return;
+        var active = assignments(id).stream().filter(a -> a.number().equals(number)
+                && Set.of("ASSIGNED","COMPLETED").contains(a.state())).toList();
+        if (active.isEmpty() || active.stream().anyMatch(a -> !a.warning().isEmpty() || !"COMPLETED".equals(a.state()))) {
+            throw new ClientException("至少需要一份有效意见，且所有有效评审均须返回、无冲突");
+        }
+    }
+
+    @Transactional
+    public void decide(long id, String actor, DecisionAction command) {
+        authorize(id,actor,true);
+        String number = command.number();
+        String current = decision(id,number);
+        var last = decisions(id,actor).stream().filter(d -> d.number().equals(number)).findFirst().orElse(null);
+        int version = last == null ? 0 : last.revision();
+        if (version != command.revision()) throw new ClientException("版本已变化，请刷新后重试");
+        String action = command.action();
+        String note = command.note().strip();
+        if (last != null && "SUBMITTED".equals(last.state())) {
+            if (!last.mayCheck()) throw new ClientException("请由其他评审管理人员复核");
+            if (!current.equals(last.previous()) || !Set.of("APPROVE","RETURN").contains(action)) {
+                throw new ClientException("已有待复核决议，请刷新");
+            }
+            boolean approved = "APPROVE".equals(action);
+            if (approved) {
+                requireReviews(id,number,last.proposed());
+                db.update("UPDATE conf_paper SET decision=? WHERE conference_id=? AND paper_no=?",
+                        last.proposed(),id,number);
+                if ("WITHDRAWN".equals(last.proposed())) {
+                    db.update("""
+                            UPDATE conf_paper_review SET state='CANCELLED',changed_by=?
+                            WHERE conference_id=? AND paper_no=? AND state='ASSIGNED'
+                            """,actor,id,number);
+                }
+            }
+            if (db.update("""
+                    UPDATE conf_paper_decision SET state=?,checked_by=?,check_note=?,checked_at=NOW()
+                    WHERE conference_id=? AND paper_no=? AND revision=? AND state='SUBMITTED'
+                    """,approved ? "APPROVED" : "RETURNED",actor,note,id,number,version) != 1) {
+                throw new ClientException("决议已处理");
+            }
+        } else {
+            if ("WITHDRAWN".equals(current) || current.equals(action)
+                    || !Set.of("ACCEPTED","REJECTED","WITHDRAWN").contains(action)) {
+                throw new ClientException("当前稿件不能执行该操作");
+            }
+            requireReviews(id,number,action);
+            db.update("""
+                    INSERT INTO conf_paper_decision(conference_id,paper_no,revision,previous_result,
+                        proposed_result,proposer,reason) VALUES(?,?,?,?,?,?,?)
+                    """,id,number,++version,current,action,actor,note);
+        }
+        event(id,number,actor,action,"v" + version + " " + note);
     }
 
     void event(long id, String number, String actor, String action, String detail) {

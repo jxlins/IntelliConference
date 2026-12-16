@@ -9,7 +9,9 @@ import { conferenceLocation, getConferenceId } from '../../router/navigation'
 interface Submission { number: string; title: string; decision: string }
 interface Reviewer { id: number; name: string; institution: string; email: string; workload: number }
 interface Assignment { number: string; reviewerId: number; name: string; state: string; note: string; due: string; warning: string }
-interface Board { papers: Submission[]; reviewers: Reviewer[]; assignments: Assignment[]; organizer: boolean; archived: boolean }
+interface Decision { number: string; revision: number; previous: string; proposed: string; proposer: string; reason: string
+  state: string; submitted: string; checker?: string; comment?: string; checked?: string; mayCheck: boolean }
+interface Board { decisions: Decision[]; papers: Submission[]; reviewers: Reviewer[]; assignments: Assignment[]; organizer: boolean; archived: boolean }
 
 const route = useRoute()
 const router = useRouter()
@@ -24,7 +26,7 @@ const filter = ref('全部')
 const reviewer = ref<number>()
 const due = ref('')
 const statuses: Record<string,string> = { PENDING: '待决议', ACCEPTED: '录用', REJECTED: '拒稿', WITHDRAWN: '撤稿',
-  ASSIGNED: '待返回', DECLINED: '拒审', COMPLETED: '已返回', CONFLICT: '已回避' }
+  SUBMITTED: '待复核', APPROVED: '通过', RETURNED: '退回', CANCELLED: '已取消', ASSIGNED: '待返回', DECLINED: '拒审', COMPLETED: '已返回', CONFLICT: '已回避' }
 const paper = computed(() => board.value?.papers.find(p => p.number === selected.value))
 const today = new Date().toLocaleDateString('sv-SE')
 const items = computed(() => {
@@ -33,11 +35,12 @@ const items = computed(() => {
     if (!grouped.has(a.number)) grouped.set(a.number, [])
     grouped.get(a.number)!.push(a)
   }
+  const submitted = new Set(board.value?.decisions.filter(d => d.state === 'SUBMITTED').map(d => d.number))
   return (board.value?.papers || []).map(p => {
     const list = grouped.get(p.number) || []
     const active = list.filter(a => ['ASSIGNED','COMPLETED'].includes(a.state))
     const returned = active.filter(a => a.state === 'COMPLETED').length
-    const stage = p.decision !== 'PENDING' ? statuses[p.decision] :
+    const stage = submitted.has(p.number) ? '待复核' : p.decision !== 'PENDING' ? statuses[p.decision] :
       active.some(a => a.warning) ? '需回避' : !active.length ? '待分派' :
       active.some(a => a.state === 'ASSIGNED' && a.due < today) ? '已逾期' :
       returned === active.length ? '待决议' : '评审中'
@@ -47,7 +50,12 @@ const items = computed(() => {
 const history = computed(() => items.value.find(i => i.number === selected.value)?.list || [])
 const visible = computed(() => items.value.filter(i => (filter.value === '全部' || filter.value === i.stage)
   && (i.number + ' ' + i.title).toLowerCase().includes(keyword.value.trim().toLowerCase())))
-const open = computed(() => paper.value?.decision === 'PENDING' && !board.value?.archived)
+const versions = computed(() => board.value?.decisions.filter(d => d.number === selected.value) || [])
+const last = computed(() => versions.value[0])
+const awaiting = computed(() => last.value?.state === 'SUBMITTED')
+const ready = computed(() => history.value.some(a => a.state === 'COMPLETED')
+  && !history.value.some(a => a.state === 'ASSIGNED' || (a.state === 'COMPLETED' && a.warning)))
+const open = computed(() => !awaiting.value && paper.value?.decision === 'PENDING' && !board.value?.archived)
 const choices = computed(() => (board.value?.reviewers || [])
   .filter(r => !history.value.some(a => a.reviewerId === r.id)).sort((a,b) => a.workload-b.workload))
 
@@ -76,6 +84,14 @@ async function record(a: Assignment, state: string) {
     a.name, { inputType: 'textarea', inputPattern: /\S/, inputErrorMessage: '请填写内容' }).catch(() => null)
   if (input && selected.value === a.number) await submit('assignments', { reviewerId: a.reviewerId, state, note: input.value })
 }
+async function decide(action: string, label: string) {
+  const number = selected.value
+  const revision = last.value?.revision || 0
+  const input = await ElMessageBox.prompt('请填写理由或审核意见', number + ' · ' + label, {
+    inputType: 'textarea', inputPattern: /\S/, inputErrorMessage: '请填写内容', confirmButtonText: label, cancelButtonText: '取消',
+  }).catch(() => null)
+  if (input && selected.value === number) await submit('decisions', { revision, action, note: input.value })
+}
 function inspect(p: Submission) {
   reviewer.value = undefined
   selected.value = p.number
@@ -96,7 +112,7 @@ onMounted(load)
     <template v-else-if="board">
       <el-alert v-if="board.archived" title="会议已归档，仅可查阅" type="info" :closable="false" />
       <div class="filters">
-        <button v-for="f in ['全部','待分派','评审中','已逾期','需回避','待决议','录用','拒稿','撤稿']" :key="f"
+        <button v-for="f in ['全部','待分派','评审中','已逾期','需回避','待决议','待复核','录用','拒稿','撤稿']" :key="f"
           :aria-pressed="filter === f" @click="filter = f">{{ f }} <b>{{ f === '全部' ? items.length : items.filter(i => i.stage === f).length }}</b></button>
       </div>
       <el-input v-model="keyword" clearable placeholder="按论文编号或标题搜索" class="search" />
@@ -132,6 +148,28 @@ onMounted(load)
             <el-button v-if="['ASSIGNED','COMPLETED'].includes(a.state)" @click="record(a,'CONFLICT')">利益冲突回避</el-button>
           </div>
         </article>
+        <section>
+          <h3>决议 · 当前{{ statuses[paper.decision] }}</h3>
+          <template v-if="!board.archived && paper.decision !== 'WITHDRAWN'">
+            <template v-if="awaiting">
+              <p>拟{{ statuses[last!.proposed] }}，需另一位评审管理人员复核。</p>
+              <div v-if="last?.mayCheck" class="actions">
+                <el-button @click="decide('RETURN','退回修改')">退回修改</el-button>
+                <el-button type="primary" @click="decide('APPROVE','批准决议')">批准决议</el-button>
+              </div>
+            </template>
+            <div v-else class="actions">
+              <el-button v-if="paper.decision !== 'ACCEPTED'" :disabled="!ready" type="primary" @click="decide('ACCEPTED','提议录用')">提议录用</el-button>
+              <el-button v-if="paper.decision !== 'REJECTED'" :disabled="!ready" @click="decide('REJECTED','提议拒稿')">提议拒稿</el-button>
+              <el-button type="danger" plain @click="decide('WITHDRAWN','申请撤稿')">申请撤稿</el-button>
+            </div>
+          </template>
+          <article v-for="d in versions" :key="d.revision">
+            <strong>第 {{ d.revision }} 版 · {{ statuses[d.previous] }} → {{ statuses[d.proposed] }} · {{ statuses[d.state] }}</strong>
+            <p>{{ d.submitted }} · 提交人 {{ d.proposer }} · {{ d.reason }}</p>
+            <p v-if="d.checker">{{ d.checked }} · 复核人 {{ d.checker }} · {{ d.comment }}</p>
+          </article>
+        </section>
       </template>
     </el-drawer>
   </main>
