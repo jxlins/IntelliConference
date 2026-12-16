@@ -24,8 +24,6 @@ IntelliConference/
 
 ## 开发入口
 
-[论文评审操作指南与数据库升级](docs/PAPER_REVIEW.md)
-
 [会议主流程验收与存量升级说明](docs/WORKFLOW_ACCEPTANCE.md)
 
 后续迭代以 [全生命周期开发路线与进度](docs/ROADMAP.md) 为准。每项功能同步更新验收记录并单独提交。
