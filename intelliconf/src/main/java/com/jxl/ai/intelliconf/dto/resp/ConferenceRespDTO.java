@@ -92,6 +92,7 @@ public class ConferenceRespDTO {
      * 创建者用户名
      */
     private String createUser;
+    private String meetingZone;
     private Boolean organizer;
     private Long currentUserId;
 

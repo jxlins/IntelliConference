@@ -180,5 +180,47 @@ class LifecycleMysqlIT {
         assertEquals(0,tasks.outstandingDependencies(1L, second));
         assertThrows(ClientException.class, () -> service.assignTask(1L,committeeId,"1",pick));
         assertThrows(ClientException.class, () -> setup.confirmGenerateStages("DEMO",preview));
+        db.update("INSERT INTO conferences(id,title,short_name,create_user,del_flag) VALUES(2,'Test','WEB','1',0)");
+        var planner = new PlanService(db,members,service,new com.fasterxml.jackson.databind.ObjectMapper());
+        var dates = new java.util.HashMap<String,String>();
+        dates.put("launch","2027-01-01T08:00");
+        dates.put("registration","2027-05-25T18:00");
+        dates.put("start","2027-06-01T09:00");
+        dates.put("end","2027-06-05T17:00");
+        dates.put("close","2027-09-01T18:00");
+        var online = new OrganizerPlan.Settings("ONLINE","Asia/Shanghai","English",java.util.Set.of(),dates);
+        var firstPlan = new PlanService.Profile(0,online);
+        var web = planner.preview(2,"1",firstPlan);
+        assertEquals(5,web.stages().size());
+        assertTrue(web.items().stream().noneMatch(i -> i.code().contains("HOTEL") || i.code().contains("VENUE")
+                || i.code().contains("PAYMENT") || i.code().contains("REVIEW") || i.code().contains("SPONSOR")));
+        assertThrows(ClientException.class, () -> planner.apply(1,"1",firstPlan));
+        login("3");
+        assertThrows(ClientException.class, () -> planner.apply(2,"3",firstPlan));
+        login("1");
+        planner.apply(2,"1",firstPlan);
+        assertThrows(ClientException.class, () -> planner.apply(2,"1",firstPlan));
+        assertEquals(1,planner.get(2,"1").revision());
+        new ConferenceWorkflowTemplateInitializer(data,db).run(null);
+        assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2",Integer.class));
+        dates.put("submission","2027-03-01T18:00");
+        dates.put("notice","2027-04-01T18:00");
+        dates.put("author","2027-05-20T18:00");
+        dates.put("early","2027-04-08T18:00");
+        dates.put("final","2027-05-10T18:00");
+        dates.put("rights","2027-05-11T18:00");
+        dates.put("delivery","2027-08-01T18:00");
+        var hybrid = new PlanService.Profile(1,new OrganizerPlan.Settings("HYBRID","Asia/Shanghai","English",
+                java.util.Set.of("papers","publication","paid","early","sponsor","tracks","hotel","mail"),dates));
+        var mixed = planner.preview(2,"1",hybrid);
+        assertEquals(7,mixed.stages().size());
+        assertEquals("2027-05-10T10:00:00Z",mixed.items().stream().filter(i -> i.code().equals("COLLECT_CAMERA_READY_PAPERS"))
+                .findFirst().orElseThrow().end().toInstant().toString());
+        assertFalse(mixed.items().stream().anyMatch(i -> i.code().equals("SEND_REVIEW_INVITATIONS")));
+        planner.apply(2,"1",hybrid);
+        assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
+        planner.apply(2,"1",new PlanService.Profile(2,online));
+        assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
+        assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=1 AND task_status='COMPLETED'",Integer.class));
     }
 }

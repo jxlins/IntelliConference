@@ -17,6 +17,7 @@ interface ConferenceInfo {
   city?: string
   country?: string
   createUser?: string
+  meetingZone?: string
   organizer?: boolean
   currentUserId?: number
 }
@@ -170,7 +171,8 @@ function completionLabel(value?: string) {
 }
 function timestamp(value?: string) {
   if (!value) return NaN
-  return new Date(value.replace(' ', 'T')).getTime()
+  const raw = value.replace(' ', 'T')
+  return new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(raw) ? raw + '+08:00' : raw).getTime()
 }
 function isOpen(task: TaskInfo) { return !['COMPLETED', 'CANCELLED'].includes(task.taskStatus || '') }
 function isOverdue(task: TaskInfo) { return isOpen(task) && timestamp(task.plannedEndTime) < now.value }
@@ -294,12 +296,14 @@ function isStageSelected(stage: StageInfo) {
 
 function formatDate(value?: string) {
   if (!value) return '待设置'
-  return value.slice(0, 10)
+  return formatDateTime(value).slice(0, 10)
 }
 
 function formatDateTime(value?: string) {
   if (!value) return '暂无'
-  return value.replace('T', ' ').slice(0, 19)
+  const zone = conferenceInfo.value?.meetingZone
+  if (!zone || !Number.isFinite(timestamp(value))) return value.replace('T', ' ').slice(0, 19)
+  return new Intl.DateTimeFormat('sv-SE', { timeZone:zone, dateStyle:'short', timeStyle:'medium' }).format(timestamp(value))
 }
 
 function getAttachmentProcessLabel(status?: string) {
@@ -344,7 +348,7 @@ async function loadDashboard() {
     if (conferenceInfo.value?.setupStatus === 'STAGE_GENERATED' || conferenceInfo.value?.setupStatus === 'TASK_GENERATED') {
       const stageResp = await http.get(`/api/intelli-conf/v1/conference/${confId.value}/stages`)
       if (isSuccess(stageResp.data)) {
-        stages.value = stageResp.data.data || []
+        stages.value = (stageResp.data.data || []).filter((row:StageInfo) => row.stageStatus !== 'CANCELLED')
         void revealCurrentStage()
       }
     }
@@ -585,7 +589,7 @@ async function refreshWorkflow() {
       http.get(`/api/intelli-conf/v1/conference/${confId.value}`), loadGeneratedTasks(),
     ])
     conferenceInfo.value = conference.data.data
-    stages.value = response.data.data || []
+    stages.value = (response.data.data || []).filter((row:StageInfo) => row.stageStatus !== 'CANCELLED')
   } catch { ElMessage.warning('操作已保存，请刷新页面查看最新进度') }
 }
 
@@ -811,7 +815,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
 
       <section class="timeline-panel">
         <div class="panel-heading">
-          <div><h2>全流程时间轴</h2><p class="panel-subtitle">点击阶段查看对应事务；进行中阶段可并行</p></div>
+          <div><h2>全流程时间轴</h2><p class="panel-subtitle">点击阶段查看对应事务 · {{ conferenceInfo?.meetingZone || 'Asia/Shanghai' }}</p></div>
           <el-button text type="primary" @click="goSetup">调整时间</el-button>
         </div>
         <el-empty v-if="!stages.length" description="尚未生成会议流程阶段" />

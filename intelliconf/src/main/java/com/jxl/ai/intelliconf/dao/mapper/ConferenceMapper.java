@@ -17,5 +17,11 @@ public interface ConferenceMapper extends BaseMapper<ConferenceDO> {
      * @param requestParam 会议创建者
      * @return
      */
+    @org.apache.ibatis.annotations.Select("SELECT COUNT(*) FROM conf_workflow_profile WHERE conference_id=#{id}")
+    int hasProfile(@org.apache.ibatis.annotations.Param("id") Long id);
+
+    @org.apache.ibatis.annotations.Select("SELECT JSON_UNQUOTE(JSON_EXTRACT(settings,'$.zone')) FROM conf_workflow_profile WHERE conference_id=#{id}")
+    String meetingZone(@org.apache.ibatis.annotations.Param("id") Long id);
+
     IPage<ConferencePageRespDTO> pageConference(ConferencePageRepDTO requestParam);
 }

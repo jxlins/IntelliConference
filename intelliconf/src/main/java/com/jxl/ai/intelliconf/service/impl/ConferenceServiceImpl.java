@@ -204,6 +204,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         ConferenceDO conference = resolveConference(conferenceKey);
         conferencePermissionService.requireAtLeastRole(conference.getId(), ConferenceRole.COMMITTEE);
         if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("归档后不可修改关键日期");
+        if (baseMapper.hasProfile(conference.getId()) > 0) throw new ClientException("请通过会议方案调整日期");
         validateImportantDates(requestParam);
 
         ConferenceDO update = new ConferenceDO();
@@ -290,6 +291,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
 
         ConferenceRespDTO respDTO = BeanUtil.toBean(conferenceDO, ConferenceRespDTO.class);
         String actor = UserContext.getUserId();
+        respDTO.setMeetingZone(baseMapper.meetingZone(conferenceDO.getId()));
         respDTO.setOrganizer((StringUtils.hasText(actor) && actor.equals(conferenceDO.getCreateUser()))
                 || (StringUtils.hasText(UserContext.getUsername()) && UserContext.getUsername().equals(conferenceDO.getCreateUser())));
         if (actor != null && actor.matches("[0-9]{1,18}")) respDTO.setCurrentUserId(Long.valueOf(actor));

@@ -106,6 +106,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         List<ConfStageDO> stages = loadConferenceStages(conferenceId);
         List<ConfStageDefDO> stageDefs = loadEnabledStageDefs();
         List<ConfTaskDefDO> taskDefs = loadEnabledTaskDefs(stageDefs);
+        if (conferenceMapper.hasProfile(conferenceId) > 0) return listGeneratedTasksByConference(conferenceId, stages);
         log.info("Preview conference tasks generated, conferenceId={}, taskTemplateCount={}", conferenceId, taskDefs.size());
         return buildTaskPreview(conference, stages, stageDefs, taskDefs);
     }
@@ -118,6 +119,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         List<ConfStageDO> stages = loadConferenceStages(conferenceId);
         List<ConfStageDefDO> stageDefs = loadEnabledStageDefs();
         List<ConfTaskDefDO> taskDefs = loadEnabledTaskDefs(stageDefs);
+        if (conferenceMapper.hasProfile(conferenceId) > 0) throw new ClientException("请通过会议方案重新规划");
         log.info("Loaded task templates for generation, conferenceId={}, count={}", conferenceId, taskDefs.size());
 
         Map<String, ConfStageDO> stageMap = buildStageMap(stages);
@@ -561,6 +563,27 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 .stageProgress(progressResult.progress())
                 .coreTasksCompleted(progressResult.coreTasksCompleted())
                 .build();
+    }
+
+    @Override
+    public void applyPlannedTasks(Long id, String actor, List<com.jxl.ai.intelliconf.core.workflow.OrganizerPlan.Item> items) {
+        requireConferenceForGeneratedTasks(id);
+        var stages = buildStageMap(loadConferenceStages(id));
+        Date now = new Date();
+        Long user = parseLongSafely(actor);
+        for (var item : items) {
+            var definition = ConfTaskDefDO.builder().id(item.template()).taskCode(item.code()).taskName(item.name())
+                    .taskDesc(item.description()).taskType(item.type()).defaultRole(item.role())
+                    .completionType(item.completion()).needReview(item.review()).isCore(item.core())
+                    .sortOrder(item.order()).build();
+            insertOrUpdateTask(id, stages.get(item.stage()), definition,
+                    new Date[]{item.start(), item.end()}, user, now);
+        }
+        var activeCodes = items.stream().map(com.jxl.ai.intelliconf.core.workflow.OrganizerPlan.Item::stage).collect(Collectors.toSet());
+        for (var stage : stages.values()) {
+            if (activeCodes.contains(stage.getStageCode())) recalculateStageProgress(id,stage.getId(),user,now);
+        }
+        evictGeneratedTaskCacheAfterCommit(id);
     }
 
     private boolean insertOrUpdateTask(Long conferenceId,

@@ -944,6 +944,16 @@ CREATE TABLE `sys_task_log` (
 ) ENGINE=InnoDB COMMENT='自动化任务执行日志表';
 -- END sys_task_log.sql
 
+-- BEGIN conf_workflow_profile.sql
+CREATE TABLE IF NOT EXISTS conf_workflow_profile (
+    conference_id BIGINT PRIMARY KEY,
+    revision INT NOT NULL,
+    settings TEXT NOT NULL,
+    changed_by VARCHAR(100) NOT NULL,
+    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- END conf_workflow_profile.sql
+
 -- BEGIN conf_workflow_task_seed.sql
 -- IntelliConf 标准会议流程任务模板。
 -- 使用阶段内相对日期，会议关键日期调整后可重新生成计划而无需修改模板。
@@ -1186,6 +1196,7 @@ FROM (
     JOIN conf_stage_def sd ON sd.id = si.stage_def_id AND sd.status = 1
     JOIN conf_task_def d ON d.stage_def_id = sd.id AND d.status = 1
     WHERE c.del_flag = 0 AND c.setup_status = 'TASK_GENERATED' AND COALESCE(c.current_state, '') <> 'ARCHIVED'
+      AND NOT EXISTS (SELECT 1 FROM conf_workflow_profile profile WHERE profile.conference_id=c.id)
 ) q
 ON DUPLICATE KEY UPDATE task_code=conf_task.task_code;
 -- END conf_workflow_task_seed.sql
@@ -1230,4 +1241,5 @@ CREATE TABLE IF NOT EXISTS conf_tool_run (
     INDEX ix_recent (conference_id, task_id, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- END conf_tool_run.sql
+
 SET FOREIGN_KEY_CHECKS=1;

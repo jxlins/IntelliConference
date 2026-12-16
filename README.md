@@ -24,6 +24,8 @@ IntelliConference/
 
 ## 开发入口
 
+[按会议特征生成任务与升级步骤](docs/PLAN_V2.md)
+
 [会议主线与工具边界](docs/ORGANIZER_WORKFLOW.md) · [82 项任务逐条核对](docs/TASK_AUDIT.md)
 
 [会议主流程验收与存量升级说明](docs/WORKFLOW_ACCEPTANCE.md)

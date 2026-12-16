@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS conf_workflow_profile (
+    conference_id BIGINT PRIMARY KEY,
+    revision INT NOT NULL,
+    settings TEXT NOT NULL,
+    changed_by VARCHAR(100) NOT NULL,
+    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
