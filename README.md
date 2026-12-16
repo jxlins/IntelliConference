@@ -24,6 +24,8 @@ IntelliConference/
 
 ## 开发入口
 
+[会议主线与工具边界](docs/ORGANIZER_WORKFLOW.md) · [82 项任务逐条核对](docs/TASK_AUDIT.md)
+
 [会议主流程验收与存量升级说明](docs/WORKFLOW_ACCEPTANCE.md)
 
 后续迭代以 [全生命周期开发路线与进度](docs/ROADMAP.md) 为准。每项功能同步更新验收记录并单独提交。
