@@ -291,6 +291,50 @@ class LifecycleMysqlIT {
         assertEquals(0,tasks.incompleteProgram(2L,true));
         service.waiveTask(2L,optional,"1","not required");
         assertEquals("CANCELLED",tasks.selectById(optional).getTaskStatus());
+
+        // Rehearse the online profile with no submissions, registration fees, venue, publication or sponsor.
+        var past = new OrganizerPlan.Settings("ONLINE","Asia/Shanghai","English",java.util.Set.of(),
+                java.util.Map.of("launch","2023-11-01T10:00","registration","2023-12-31T10:00",
+                        "start","2024-01-01T09:00","end","2024-01-03T16:00","close","2024-04-01T10:00"));
+        planner.apply(2,"1",new PlanService.Profile(3,past));
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 2,user_id,role_code,role_name,committee_type,committee_name FROM conf_member_role
+                WHERE conference_id=1 AND member_status='ACTIVE'
+                """);
+        for (var kind:List.of("GUEST","DELIVERY")) {
+            records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry(kind,"test","Receipt",
+                    "CONFIRMED","","",null,null,"USD",java.math.BigDecimal.ZERO,"verified",0));
+        }
+        var openTasks=db.queryForList("""
+                SELECT t.id FROM conf_task t JOIN conf_stage s ON s.id=t.stage_id
+                WHERE t.conference_id=2 AND t.task_status NOT IN ('COMPLETED','CANCELLED')
+                ORDER BY (t.task_code='CLOSE_CONFERENCE_PROJECT'),s.stage_order,t.sort_order,t.id
+                """,Long.class);
+        assertTrue(openTasks.size()>10);
+        for (Long taskId:openTasks) {
+            var task=tasks.selectById(taskId);
+            assertFalse(TaskGate.sendsMail(task));
+            assertFalse(List.of("REVIEW","CALL_FOR_PAPERS").contains(task.getStageCode()));
+            var cmd=new TaskCompleteReqDTO();
+            cmd.setCompletionDesc("checked");
+            if ("FILE_UPLOAD".equals(task.getCompletionType()) || EvidenceCheck.supports(task.getTaskCode())) {
+                db.update("""
+                        INSERT INTO conf_task_attachment(conference_id,task_id,file_name,file_url,file_size,uploaded_by)
+                        VALUES(2,?,'demo','fixture',10,2)
+                        """,taskId);
+                cmd.setEvidenceId(db.queryForObject("SELECT id FROM conf_task_attachment WHERE task_id=?",Long.class,taskId));
+            }
+            var result=service.completeTask(2L,taskId,"1",cmd);
+            if ("PENDING_REVIEW".equals(result.getTaskStatus())) {
+                login("3");
+                service.reviewGeneratedTask(2L,taskId,"3",true,"verified");
+                login("1");
+            }
+        }
+        assertEquals("ARCHIVED",conference.selectById(2L).getCurrentState());
+        assertEquals(5,db.queryForObject("SELECT COUNT(*) FROM conf_stage WHERE conference_id=2 AND stage_status='COMPLETED'",Integer.class));
+        assertThrows(ClientException.class, () -> planner.apply(2,"1",new PlanService.Profile(4,past)));
         assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=1 AND task_status='COMPLETED'",Integer.class));
     }
 }
