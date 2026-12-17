@@ -74,6 +74,7 @@ import static com.jxl.ai.intelliconf.common.constant.ConferenceStateConstant.PRE
 public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, ConferenceDO> implements ConferenceService {
 
     private final ConfLocalMapper confLocalMapper;
+    private final com.jxl.ai.intelliconf.service.ConferenceMemberRoleService memberRoles;
     private final ConferencePermissionService conferencePermissionService;
     private final ConfMilestoneMapper confMilestoneMapper;
     private final ConfStageMapper confStageMapper;
@@ -292,8 +293,9 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         ConferenceRespDTO respDTO = BeanUtil.toBean(conferenceDO, ConferenceRespDTO.class);
         String actor = UserContext.getUserId();
         respDTO.setMeetingZone(baseMapper.meetingZone(conferenceDO.getId()));
-        respDTO.setOrganizer((StringUtils.hasText(actor) && actor.equals(conferenceDO.getCreateUser()))
-                || (StringUtils.hasText(UserContext.getUsername()) && UserContext.getUsername().equals(conferenceDO.getCreateUser())));
+        var access = com.jxl.ai.intelliconf.core.data.DataAccess.forRoles(memberRoles.getRoleCodes(conferenceDO.getId(), actor));
+        respDTO.setDataAccess(access);
+        respDTO.setOrganizer(access.owner());
         if (actor != null && actor.matches("[0-9]{1,18}")) respDTO.setCurrentUserId(Long.valueOf(actor));
         if (confLocalDO != null) {
             respDTO.setProvince(confLocalDO.getProvince());

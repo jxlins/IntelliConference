@@ -27,17 +27,18 @@ public class ProgramService {
                        @NotNull @Size(max=500) String memo,@PositiveOrZero int revision) {}
     public record Change(String number,int revision,String summary,List<String> recipients) {}
     public record Agenda(String zone,boolean archived,List<Slot> slots,List<Change> changes,List<String> attendance) {}
-    private record Meeting(ZoneId zone,boolean archived,Instant opening,Instant closing) {}
+    private record Meeting(ZoneId zone,boolean archived,Instant opening,Instant closing,DataAccess access) {}
 
     private Meeting conference(long id,String user,boolean write) {
-        members.requireOrganizer(id,user);
+        var access = DataAccess.forRoles(members.getRoleCodes(id,user));
+        if (write ? !access.programWrite() : !access.programRead()) throw new ClientException("无权操作会议议程");
         var rows=db.query("""
                 SELECT c.current_state,c.conference_start_date,c.conference_end_date,
                        COALESCE(JSON_UNQUOTE(JSON_EXTRACT(p.settings,'$.zone')),'Asia/Shanghai')
                 FROM conferences c LEFT JOIN conf_workflow_profile p ON p.conference_id=c.id
                 WHERE c.id=? AND c.del_flag=0 AND c.conference_start_date IS NOT NULL AND c.conference_end_date IS NOT NULL
                 """ + (write ? " FOR UPDATE" : ""), (rs,n) -> new Meeting(ZoneId.of(rs.getString(4)),
-                "ARCHIVED".equals(rs.getString(1)),rs.getTimestamp(2).toInstant(),rs.getTimestamp(3).toInstant()),id);
+                "ARCHIVED".equals(rs.getString(1)),rs.getTimestamp(2).toInstant(),rs.getTimestamp(3).toInstant(),access),id);
         if (rows.isEmpty()) throw new ClientException("请先确认会议日期");
         if (write && rows.get(0).archived()) throw new ClientException("归档会议只可查阅");
         return rows.get(0);
@@ -60,6 +61,14 @@ public class ProgramService {
     @Transactional(readOnly=true)
     public Agenda get(long id,String user) {
         var meeting=conference(id,user,false);
+        var schedule = slots(id,meeting.zone());
+        if (!meeting.access().programWrite()) {
+            schedule = schedule.stream().map(s -> new Slot(s.number(),s.title(),s.room(),s.speaker(),s.chair(),
+                    s.paper(),s.start(),s.end(),List.of(),s.outcome(),s.presenter(),"",s.revision())).toList();
+        }
+        if (!meeting.access().owner()) {
+            return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,List.of(),List.of());
+        }
         var changes=db.query("""
                 SELECT slot_no,revision,summary,recipients FROM conf_program_change
                 WHERE conference_id=? ORDER BY changed_at DESC,revision DESC
@@ -68,7 +77,7 @@ public class ProgramService {
                 SELECT email FROM conf_registration WHERE conference_id=? AND checked_in_at IS NOT NULL
                 AND state IN ('PAID','FREE','WAIVED') ORDER BY email
                 """,String.class,id);
-        return new Agenda(meeting.zone().getId(),meeting.archived(),slots(id,meeting.zone()),changes,attendance);
+        return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,changes,attendance);
     }
 
     private Instant instant(LocalDateTime local,ZoneId zone) {

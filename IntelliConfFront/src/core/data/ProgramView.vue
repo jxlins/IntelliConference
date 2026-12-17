@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { conferenceLocation, getConferenceId } from '../../router/navigation'
-import { resolveConferenceId } from '../conference'
+import { resolveConference, type DataAccess } from '../conference'
 import http from '../workflowHttp'
 
 interface Slot {
@@ -22,6 +22,7 @@ const edit = ref<Slot>()
 const audience = ref('')
 const room = ref('')
 const day = ref('')
+const access = ref<DataAccess>()
 const tab = ref(route.query.panel === 'delivery' ? 'delivery' : 'schedule')
 const busy = ref(false)
 const error = ref('')
@@ -41,7 +42,13 @@ async function load() {
   busy.value = true
   error.value = ''
   try {
-    id.value = await resolveConferenceId(key)
+    agenda.value = undefined
+    edit.value = undefined
+    const context = await resolveConference(key)
+    id.value = context.id
+    access.value = context.access
+    if (!access.value?.programRead) throw new Error('无权查看会议议程')
+    if (!access.value.owner && tab.value === 'changes') tab.value = 'schedule'
     agenda.value = (await http.get(`/api/conferences/${id.value}/program`)).data.data
   } catch(e:any) { error.value = message(e) }
   finally { busy.value = false }
@@ -103,7 +110,7 @@ onMounted(load)
       <div>
         <el-button @click="router.push(conferenceLocation('Dashboard',key,{resumeTask:route.query.fromTask}))">返回工作台</el-button>
         <el-button @click="load">刷新</el-button>
-        <el-button type="primary" v-if="agenda && !agenda.archived" @click="open()">新增场次</el-button>
+        <el-button type="primary" v-if="access?.programWrite && agenda && !agenda.archived" @click="open()">新增场次</el-button>
       </div>
     </header>
     <el-alert v-if="error" type="error" :title="error" :closable="false" />
@@ -119,10 +126,10 @@ onMounted(load)
           <el-table-column label="场次 / 会场" min-width="150"><template #default="{row}">{{ row.number }} · {{ row.room }}<br/>{{ row.title }}</template></el-table-column>
           <el-table-column label="报告人 / 主持人" min-width="190"><template #default="{row}">{{ row.presenter || row.speaker }}<br/>{{ row.chair }}</template></el-table-column>
           <el-table-column label="实际结果" width="110"><template #default="{row}">{{ states[row.outcome] }}</template></el-table-column>
-          <el-table-column v-if="!agenda.archived" fixed="right" width="115"><template #default="{row}"><el-button link type="primary" @click="open(row)">调整 / 登记</el-button></template></el-table-column>
+          <el-table-column v-if="access?.programWrite && !agenda.archived" fixed="right" width="115"><template #default="{row}"><el-button link type="primary" @click="open(row)">调整 / 登记</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
-      <el-tab-pane label="变更通知" name="changes">
+      <el-tab-pane v-if="access?.owner" label="变更通知" name="changes">
         <p>只通知变更前后登记的报告人、主持人和本场听众。每版仅可发起一次，发送前请核对地址。</p>
         <article v-for="c in agenda.changes" :key="c.number+'-'+c.revision">
           <b>{{ c.number }} · 第 {{ c.revision }} 版</b><p>{{ c.summary }}</p>
@@ -133,7 +140,7 @@ onMounted(load)
       <el-tab-pane label="证书与出版核对" name="delivery">
         <p>参会候选按有效签到统计，报告候选使用实际报告人。缺席、代讲及取消需由出版负责人复核。导出文件含邮箱，请仅用于本会议。</p>
         <div class="filters">
-          <el-button :disabled="!eligible.length" @click="exportRows('attendance',[['参会邮箱'],...eligible.map(e=>[e])])">参会候选 {{ eligible.length }}</el-button>
+          <el-button v-if="access?.owner" :disabled="!eligible.length" @click="exportRows('attendance',[['参会邮箱'],...eligible.map(e=>[e])])">参会候选 {{ eligible.length }}</el-button>
           <el-button :disabled="!delivered.length" @click="exportRows('speakers',reportRows(delivered))">报告候选 {{ delivered.length }}</el-button>
           <el-button :disabled="!exceptions.length" @click="exportRows('exceptions',reportRows(exceptions))">出版例外 {{ exceptions.length }}</el-button>
         </div>

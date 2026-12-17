@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../../utils/http'
-import { resolveConferenceId } from '../conference'
+import { resolveConference } from '../conference'
 import { getConferenceId } from '../../router/navigation'
 
 interface Paper { number: string; title: string; decision: string; authors: string[] }
@@ -13,6 +13,7 @@ const shortName = computed(() => getConferenceId(route.query))
 const papers = ref<Paper[]>([])
 const text = ref('')
 const preview = ref<Change[]>([])
+const canImport = ref(false)
 const busy = ref(false)
 const problem = ref('')
 const ready = computed(() => preview.value.some(c => c.status === '新增') &&
@@ -39,8 +40,10 @@ async function request(action: 'list' | 'preview' | 'confirm') {
   busy.value = true
   problem.value = ''
   try {
-    const conferenceId = await resolveConferenceId(key)
+    const { id:conferenceId, access, archived } = await resolveConference(key)
     if (id !== latest || key !== shortName.value) return
+    canImport.value = !!access?.paperWrite && !archived
+    if (!access?.paperRead || (action !== 'list' && !canImport.value)) throw new Error('无权执行此操作')
     const url = `/api/conferences/${conferenceId}/papers`
     if (action !== 'list') {
       const { data } = await http.post(url + '/' + action, { rows: rows() })
@@ -60,6 +63,7 @@ async function request(action: 'list' | 'preview' | 'confirm') {
     papers.value = data.data
   } catch (e: any) {
     if (id === latest) {
+      if (action === 'list' || !canImport.value) papers.value = []
       preview.value = []
       problem.value = e.response?.data?.message || e.message || '请求失败'
     }
@@ -68,6 +72,7 @@ async function request(action: 'list' | 'preview' | 'confirm') {
   }
 }
 watch(shortName, () => {
+  canImport.value = false
   papers.value = []
   text.value = ''
   preview.value = []
@@ -78,7 +83,8 @@ watch(shortName, () => {
 <template>
   <main class="ledger">
     <h1>论文与作者</h1>
-    <el-card shadow="never">
+    <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
+    <el-card v-if="canImport" shadow="never">
       <h2>从电子表格粘贴</h2>
       <p>每篇一行，不含表头。按编号、标题、状态、作者邮箱的顺序复制四列。同稿作者按署名顺序用分号分隔，邮箱须已加入本会议。</p>
       <p>状态可填 PENDING、ACCEPTED、REJECTED 或 WITHDRAWN。已有编号如有变更，整批暂停写入。</p>
@@ -88,7 +94,7 @@ watch(shortName, () => {
         <el-button :disabled="busy || !text.trim()" @click="request('preview')">预览差异</el-button>
         <el-button type="primary" :disabled="busy || !ready" @click="request('confirm')">确认导入</el-button>
       </div>
-      <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
+
       <el-table v-if="preview.length" :data="preview" max-height="330">
         <el-table-column prop="paper.number" label="编号" width="120" />
         <el-table-column prop="paper.title" label="标题" />

@@ -38,16 +38,17 @@ public class PaperLedger {
         return previous.equals(paper) ? "已存在" : "同编号内容冲突";
     }
 
-    private void authorize(Long id, String actor, boolean lock) {
-        members.requireOrganizer(id, actor);
+    private void authorize(Long id, String actor, boolean lock, boolean importing) {
+        var access = DataAccess.forRoles(members.getRoleCodes(id,actor));
+        if (importing ? !access.paperWrite() : !access.paperRead()) throw new ClientException("无权操作论文台账");
         var ids = db.queryForList("SELECT id FROM conferences WHERE id=? AND del_flag=0"
-                + (lock ? " AND COALESCE(current_state,'')<>'ARCHIVED'" : "")
+                + (importing ? " AND COALESCE(current_state,'')<>'ARCHIVED'" : "")
                 + (lock ? " FOR UPDATE" : ""), Long.class, id);
         if (ids.isEmpty()) throw new ClientException("会议不存在");
     }
 
     public List<Paper> list(Long id, String actor) {
-        authorize(id, actor, false);
+        authorize(id, actor, false, false);
         return readPapers(id);
     }
 
@@ -69,7 +70,7 @@ public class PaperLedger {
 
     @Transactional
     public List<Change> importRows(Long id, String actor, List<Paper> submitted, boolean confirm) {
-        authorize(id, actor, confirm);
+        authorize(id, actor, confirm, true);
         Map<String, Long> contacts = new HashMap<>();
         db.query("""
                 SELECT DISTINCT c.id,c.email FROM conf_member m JOIN conf_contact_pool c ON c.id=m.contact_id

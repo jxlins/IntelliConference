@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, type Component } from 'vue'
+import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowLeft, Calendar, Message, Setting, Stamp, Tickets, UserFilled } from '@element-plus/icons-vue'
 import { conferenceLocation, getConferenceId, type ConferenceRouteName } from '../router/navigation'
+
+import { resolveConference, type DataAccess } from '../core/conference'
 
 interface NavigationLeaf {
   name: ConferenceRouteName
@@ -79,10 +81,25 @@ const navigationGroups: NavigationGroup[] = [
   },
 ]
 
+const access = ref<DataAccess>()
+watch(() => visible.value ? confId.value : '', async (key, _, onCleanup) => {
+  access.value = undefined
+  if (!key) return
+  let current = true
+  onCleanup(() => { current = false })
+  try {
+    const context = await resolveConference(key)
+    if (current) access.value = context.access
+  } catch { /* Hide restricted links until access is known. */ }
+}, { immediate: true })
+
 const visibleGroups = computed(() => navigationGroups.map(group => ({
   ...group,
   items: group.items.filter(item =>
-    (item.name !== 'Proceedings' || readiness.value.proceedings)
+    (item.name !== 'Program' || access.value?.programRead)
+    && (item.name !== 'Operations' || access.value?.operations.length)
+    && (item.name !== 'PaperLedger' || access.value?.paperRead)
+    && (item.name !== 'Proceedings' || readiness.value.proceedings)
     && (item.name !== 'CertificateDownload' || readiness.value.certificates)),
 })))
 

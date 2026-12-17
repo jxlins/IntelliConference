@@ -32,7 +32,11 @@ class PaperLedgerMysqlIT {
         db.update("INSERT INTO conferences(id,del_flag) VALUES(1,0),(2,0)");
         db.update("INSERT INTO conf_contact_pool(id,owner_org_id,name,email) VALUES(9,42,'Demo','a@example.org')");
         db.update("INSERT INTO conf_member(conf_id,contact_id,role) VALUES(1,9,'AUTHOR'),(2,9,'AUTHOR')");
-        var ledger = new PaperLedger(db, mock(ConferenceMemberRoleService.class));
+        var members = mock(ConferenceMemberRoleService.class);
+        org.mockito.Mockito.when(members.getRoleCodes(1L,"42")).thenReturn(java.util.Set.of("PROGRAM_CHAIR"));
+        org.mockito.Mockito.when(members.getRoleCodes(2L,"42")).thenReturn(java.util.Set.of("ORGANIZER"));
+        org.mockito.Mockito.when(members.getRoleCodes(1L,"43")).thenReturn(java.util.Set.of("PUBLICATION_CHAIR"));
+        var ledger = new PaperLedger(db, members);
         var first = new PaperLedger.Paper("1","Demo","ACCEPTED",List.of("a@example.org"));
         var other = new PaperLedger.Paper("1","Other","REJECTED",first.authors());
         ledger.importRows(1L,"42",List.of(first),false);
@@ -42,6 +46,10 @@ class PaperLedgerMysqlIT {
         ledger.importRows(2L,"42",List.of(other),true);
         assertThrows(ClientException.class, () -> ledger.importRows(1L,"42",List.of(other),true));
         assertEquals(List.of(first), ledger.list(1L,"42"));
+        assertEquals(List.of(first), ledger.list(1L,"43"));
+        assertThrows(ClientException.class, () -> ledger.list(2L,"43"));
+        assertThrows(ClientException.class, () -> ledger.importRows(1L,"43",List.of(first),false));
+        assertThrows(ClientException.class, () -> ledger.importRows(1L,"43",List.of(first),true));
         assertEquals(List.of(other), ledger.list(2L,"42"));
 
         var runs = new ToolExecution(mock(ToolRegistry.class), db);

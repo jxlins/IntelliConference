@@ -206,6 +206,15 @@ class LifecycleMysqlIT {
         var mandatory = db.queryForObject("SELECT id FROM conf_task WHERE conference_id=2 AND is_core=1 LIMIT 1",Long.class);
         assertThrows(ClientException.class, () -> service.waiveTask(2L,mandatory,"1","skip"));
         assertThrows(ClientException.class, () -> service.waiveTask(2L,optional,"1"," "));
+        login("2");
+        var scopedRecords = new com.jxl.ai.intelliconf.core.data.Operations(db,members);
+        assertThrows(ClientException.class, () -> scopedRecords.list(2L,"2"));
+        login("1");
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 2,user_id,role_code,role_name,committee_type,committee_name FROM conf_member_role
+                WHERE conference_id=1 AND member_status='ACTIVE'
+                """);
         var records = new com.jxl.ai.intelliconf.core.data.Operations(db,members);
         var budget = new com.jxl.ai.intelliconf.core.data.Operations.Entry("BUDGET","B1","venue",
                 "CONFIRMED","","",null,null,"USD",java.math.BigDecimal.TEN,"approved",0);
@@ -218,6 +227,23 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> records.save(2L,"1",budget));
         assertTrue(records.list(1L,"1").isEmpty());
         assertEquals(1,records.list(2L,"1").size());
+        login("2");
+        assertTrue(records.list(2L,"2").isEmpty());
+        assertThrows(ClientException.class, () -> records.save(2L,"2",budget));
+        var venue = new com.jxl.ai.intelliconf.core.data.Operations.Entry("VENUE","V1","Room",
+                "CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"verified",0);
+        assertThrows(ClientException.class, () -> records.save(1L,"2",venue));
+        records.save(2L,"2",venue);
+        assertEquals(List.of(venue.ref()),records.list(2L,"2").stream().map(e -> e.ref()).toList());
+        db.update("UPDATE conf_operation SET amount=10,currency='USD' WHERE conference_id=2 AND kind='VENUE'");
+        assertEquals(0,records.list(2L,"2").get(0).amount().signum());
+        records.save(2L,"2",new com.jxl.ai.intelliconf.core.data.Operations.Entry("VENUE","V1","Hall",
+                "CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"updated",1));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM conf_operation WHERE conference_id=2 AND kind='VENUE' AND currency='USD' AND amount=10",Integer.class));
+        db.update("UPDATE conf_member_role SET member_status='INACTIVE' WHERE conference_id=2 AND user_id=2");
+        assertThrows(ClientException.class, () -> records.list(2L,"2"));
+        db.update("UPDATE conf_member_role SET member_status='ACTIVE' WHERE conference_id=2 AND user_id=2");
+        login("1");
         new ConferenceWorkflowTemplateInitializer(data,db).run(null);
         assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2",Integer.class));
         dates.put("submission","2027-03-01T18:00");
@@ -274,7 +300,14 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> program.save(2L,"3",a));
         login("1");
         assertThrows(ClientException.class, () -> program.save(1L,"1",a));
-        program.save(2L,"1",a);
+        login("4");
+        program.save(2L,"4",a);
+        login("3");
+        var readOnly = program.get(2L,"3");
+        assertTrue(readOnly.slots().get(0).audience().isEmpty());
+        assertTrue(readOnly.attendance().isEmpty());
+        assertTrue(readOnly.changes().isEmpty());
+        login("1");
         assertEquals(1,tasks.incompleteProgram(2L,true));
         for (String room : List.of("A","B")) {
             var clash = new com.jxl.ai.intelliconf.core.data.ProgramService.Slot("S2","Other",room,"b@example.org",
@@ -297,11 +330,6 @@ class LifecycleMysqlIT {
                 java.util.Map.of("launch","2023-11-01T10:00","registration","2023-12-31T10:00",
                         "start","2024-01-01T09:00","end","2024-01-03T16:00","close","2024-04-01T10:00"));
         planner.apply(2,"1",new PlanService.Profile(3,past));
-        db.update("""
-                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
-                SELECT 2,user_id,role_code,role_name,committee_type,committee_name FROM conf_member_role
-                WHERE conference_id=1 AND member_status='ACTIVE'
-                """);
         for (var kind:List.of("GUEST","DELIVERY")) {
             records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry(kind,"test","Receipt",
                     "CONFIRMED","","",null,null,"USD",java.math.BigDecimal.ZERO,"verified",0));

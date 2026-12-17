@@ -19,6 +19,7 @@ interface ConferenceInfo {
   createUser?: string
   meetingZone?: string
   organizer?: boolean
+  dataAccess?: import('../core/conference').DataAccess
   currentUserId?: number
 }
 
@@ -866,13 +867,13 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             <span>提交时间：{{ formatDateTime(activeTask.submittedAt) }}</span>
           </div>
 
-          <el-button v-if="canAssignFromList && recordTypes[activeTask.taskCode]" type="primary" plain
+          <el-button v-if="conferenceInfo?.dataAccess?.operations.includes(recordTypes[activeTask.taskCode] ?? '')" type="primary" plain
             @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
             核对会务台账
           </el-button>
           <el-button v-if="canAssignFromList && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
-          <el-button v-if="canAssignFromList && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+          <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
           <ToolHistory v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"

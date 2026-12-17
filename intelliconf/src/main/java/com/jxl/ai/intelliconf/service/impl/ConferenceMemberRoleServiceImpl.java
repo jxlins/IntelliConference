@@ -40,7 +40,8 @@ public class ConferenceMemberRoleServiceImpl implements ConferenceMemberRoleServ
                         .eq(ConfMemberRoleDO::getMemberStatus, ConferenceTaskConstant.MEMBER_STATUS_ACTIVE))
                 .forEach(item -> {
                     if (StringUtils.hasText(item.getRoleCode())) {
-                        roles.add(item.getRoleCode().trim().toUpperCase());
+                        String code = item.getRoleCode().trim().toUpperCase(java.util.Locale.ROOT);
+                        if (!"ORGANIZER".equals(code)) roles.add(code);
                     }
                 });
         return roles;
@@ -69,7 +70,8 @@ public class ConferenceMemberRoleServiceImpl implements ConferenceMemberRoleServ
             return true;
         }
         String username = UserContext.getUsername();
-        return StringUtils.hasText(username) && username.equals(conference.getCreateUser());
+        return userId.equals(UserContext.getUserId()) && StringUtils.hasText(username)
+                && username.equals(conference.getCreateUser());
     }
 
     @Override
