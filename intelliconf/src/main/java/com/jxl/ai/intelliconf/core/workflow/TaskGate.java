@@ -59,6 +59,12 @@ public class TaskGate {
             String issue=coverageIssue(task.getConferenceId());
             if (issue!=null) throw new ClientException(issue);
         }
+        if (Set.of("PUBLISH_FINAL_PROGRAM","ACTUAL_PRESENTATIONS","CHECK_PROGRAM_CONFLICTS",
+                "PUBLISH_PROCEEDINGS","ISSUE_CERTIFICATES").contains(task.getTaskCode())) {
+            boolean actual = !Set.of("PUBLISH_FINAL_PROGRAM","CHECK_PROGRAM_CONFLICTS").contains(task.getTaskCode());
+            if (tasks.incompleteProgram(task.getConferenceId(),actual)>0)
+                throw new ClientException(actual ? "请先在议程中确认每场报告结果" : "请先安排有效场次");
+        }
         String kind = RECORDS.get(task.getTaskCode());
         if (kind != null && tasks.unresolvedRecords(task.getConferenceId(),kind)>0) {
             throw new ClientException("请先由组织者在会务台账确认对应记录，且不得有待办项");

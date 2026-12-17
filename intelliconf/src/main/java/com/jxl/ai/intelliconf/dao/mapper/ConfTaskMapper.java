@@ -10,6 +10,13 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface ConfTaskMapper extends BaseMapper<ConfTaskDO> {
     @Select("""
+            SELECT COUNT(*) FROM conf_workflow_profile profile WHERE profile.conference_id=#{id}
+            AND (NOT EXISTS (SELECT 1 FROM conf_program p WHERE p.conference_id=profile.conference_id AND outcome<>'CANCELLED')
+                 OR (#{actual}=1 AND EXISTS (SELECT 1 FROM conf_program p WHERE p.conference_id=profile.conference_id AND outcome='PLANNED')))
+            """)
+    int incompleteProgram(@Param("id") Long id,@Param("actual") boolean actual);
+
+    @Select("""
             SELECT COUNT(*) FROM conf_workflow_profile p WHERE p.conference_id=#{id}
               AND (NOT EXISTS (SELECT 1 FROM conf_operation o WHERE o.conference_id=p.conference_id
                   AND o.kind=#{kind} AND o.state='CONFIRMED')

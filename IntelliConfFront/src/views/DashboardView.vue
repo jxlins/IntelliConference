@@ -872,6 +872,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           </el-button>
           <el-button v-if="canAssignFromList && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
+          <el-button v-if="canAssignFromList && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+            @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
           <ToolHistory v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />

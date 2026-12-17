@@ -87,6 +87,11 @@ public class PlanService {
         try { payload=json.writeValueAsString(plan.settings); }
         catch (JsonProcessingException e) { throw new ClientException("无法保存会议方案"); }
         var dates = plan.dates;
+        if (db.queryForObject("""
+                SELECT COUNT(*) FROM conf_program WHERE conference_id=? AND outcome<>'CANCELLED'
+                  AND (starts_at < ? OR ends_at > ?)
+                """,Integer.class,id,dates.get("start"),dates.get("end"))>0)
+            throw new ClientException("现有场次超出新会期，请先调整或取消场次");
         db.update("""
                 INSERT INTO conf_workflow_profile(conference_id,revision,settings,changed_by) VALUES(?,?,?,?)
                 ON DUPLICATE KEY UPDATE revision=VALUES(revision),settings=VALUES(settings),changed_by=VALUES(changed_by)

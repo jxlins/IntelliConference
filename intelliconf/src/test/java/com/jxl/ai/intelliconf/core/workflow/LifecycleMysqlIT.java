@@ -265,6 +265,30 @@ class LifecycleMysqlIT {
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
         planner.apply(2,"1",new PlanService.Profile(2,online));
         assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
+        var program = new com.jxl.ai.intelliconf.core.data.ProgramService(db,members);
+        db.update("UPDATE conferences SET conference_start_date='2024-01-01',conference_end_date='2024-01-03' WHERE id=2");
+        var ten = java.time.LocalDateTime.parse("2024-01-02T10:00");
+        var a = new com.jxl.ai.intelliconf.core.data.ProgramService.Slot("S1","Talk","A","a@example.org",
+                "chair@example.org","P1",ten,ten.plusHours(1),List.of("guest@example.org"),"PLANNED","","",0);
+        login("3");
+        assertThrows(ClientException.class, () -> program.save(2L,"3",a));
+        login("1");
+        assertThrows(ClientException.class, () -> program.save(1L,"1",a));
+        program.save(2L,"1",a);
+        assertEquals(1,tasks.incompleteProgram(2L,true));
+        for (String room : List.of("A","B")) {
+            var clash = new com.jxl.ai.intelliconf.core.data.ProgramService.Slot("S2","Other",room,"b@example.org",
+                    room.equals("A") ? "unrelated@example.org" : "a@example.org","",ten,ten.plusMinutes(15),List.of(),"PLANNED","","",0);
+            assertThrows(ClientException.class, () -> program.save(2L,"1",clash));
+        }
+        var moved = new com.jxl.ai.intelliconf.core.data.ProgramService.Slot("S1","Talk","B","a@example.org",
+                "chair@example.org","P1",ten,ten.plusHours(1),List.of("guest@example.org"),"SUBSTITUTE","other@example.org","confirmed",1);
+        program.save(2L,"1",moved);
+        assertThrows(ClientException.class, () -> program.save(2L,"1",moved));
+        var agenda=program.get(2L,"1");
+        assertEquals("other@example.org",agenda.slots().get(0).presenter());
+        assertEquals(4,agenda.changes().get(0).recipients().size());
+        assertEquals(0,tasks.incompleteProgram(2L,true));
         service.waiveTask(2L,optional,"1","not required");
         assertEquals("CANCELLED",tasks.selectById(optional).getTaskStatus());
         assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=1 AND task_status='COMPLETED'",Integer.class));

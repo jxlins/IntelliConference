@@ -22,6 +22,7 @@ const conferenceScoped = { requiresAuth: true, requiresConference: true, confere
 const router = createRouter({
   history: createWebHistory(),
   routes: [
+    { path: '/program', name: 'Program', component: () => import('../core/data/ProgramView.vue'), meta: conferenceScoped },
     { path: '/registration', name: 'Registration', component: () => import('../core/data/RegistrationView.vue'), meta: conferenceScoped },
     { path: '/operations', name: 'Operations', component: () => import('../core/data/OperationsView.vue'), meta: conferenceScoped },
     { path: '/tools', name: 'ToolCenter', component: () => import('../tools/ToolCenterView.vue'), meta: conferenceScoped },

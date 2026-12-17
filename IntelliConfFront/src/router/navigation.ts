@@ -3,6 +3,7 @@ import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
 export type ConferenceRouteName =
   | 'Dashboard'
   | 'ToolCenter'
+  | 'Program'
   | 'Registration'
   | 'PaperLedger'
   | 'Operations'
