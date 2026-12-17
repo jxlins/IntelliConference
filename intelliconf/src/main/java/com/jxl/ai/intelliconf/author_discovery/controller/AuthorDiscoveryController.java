@@ -23,6 +23,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class AuthorDiscoveryController {
 
+    private final com.jxl.ai.intelliconf.tools.ToolRegistry tools;
     private final PotentialAuthorDiscoveryTool discoveryTool;
     private final AuthorDiscoveryService authorDiscoveryService;
     private final com.jxl.ai.intelliconf.author_discovery.service.DiscoveryJobRunner runner;
@@ -34,6 +35,7 @@ public class AuthorDiscoveryController {
         String id = com.jxl.ai.intelliconf.common.biz.user.UserContext.getUserId();
         if (id == null) id = com.jxl.ai.intelliconf.common.biz.user.UserContext.getUsername();
         permissions.requireOrganizer(conferenceId, id);
+        tools.requireEnabled(conferenceId, "DISCOVERY");
     }
 
     private void authorizeJob(Long id) {

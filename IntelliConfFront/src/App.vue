@@ -7,7 +7,7 @@ const route = useRoute()
 
 <template>
   <ConferenceNavigation />
-  <aside v-if="route.query.fromTask && ['InvitationGateway','MailCompose','ElectronicSeal'].includes(String(route.name))">
+  <aside v-if="route.query.fromTask && ['InvitationGateway','MailCompose','ElectronicSeal','AuthorDiscovery'].includes(String(route.name))">
     <router-link :to="conferenceLocation('Dashboard', getConferenceId(route.query), { resumeTask: route.query.fromTask })">
       ← 返回原任务
     </router-link>

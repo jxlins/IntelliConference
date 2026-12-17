@@ -31,6 +31,18 @@ public class ToolRegistry {
     public record Launch(String code, String route, Long conferenceId, Long taskId) {}
 
     static final List<Tool> CATALOG = List.of(
+            new Tool("DISCOVERY", "潜在作者发现", "AuthorDiscovery",
+                    Set.of("CONFERENCE_STARTUP","CALL_FOR_PAPERS"), Set.of(),
+                    Set.of("IMPORT_POTENTIAL_AUTHOR_LIST","UPDATE_POTENTIAL_AUTHORS","DEFINE_CFP_TOPICS"),
+                    "会议主题和检索范围","待人工核对的作者候选"),
+            new Tool("REGISTRATION_GAPS", "注册缺口核对", "Registration",
+                    Set.of("REGISTRATION"), Set.of(),
+                    Set.of("TRACK_AUTHOR_REGISTRATION","SEND_REGISTRATION_REMINDERS","GENERATE_REGISTRATION_REPORT"),
+                    "录用稿与报名记录","仍缺有效注册的论文及联系方式"),
+            new Tool("DELIVERY", "证书与出版核对", "Program",
+                    Set.of("CONFERENCE_DAYS","POST_CONFERENCE"), Set.of(),
+                    Set.of("ACTUAL_PRESENTATIONS","ISSUE_CERTIFICATES","PUBLISH_PROCEEDINGS","ARCHIVE_CONFERENCE_MATERIALS"),
+                    "签到和主持人确认记录","参会与报告候选、出版例外清单"),
             new Tool("INVITATION", "官网邀请函接口", "InvitationGateway",
                     Set.of("CONFERENCE_PREPARATION", "REGISTRATION"), Set.of(),
                     Set.of("PROCESS_VISA_INVITATION_LETTERS"), "会议及邀请函服务配置", "官网接口配置与资格查询"),
@@ -70,7 +82,7 @@ public class ToolRegistry {
         if (task == null || !conferenceId.equals(task.getConferenceId()) || !taskId.equals(task.getId())) {
             throw new ClientException("会议任务不存在");
         }
-        if ("COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus())) return List.of();
+        if (Set.of("COMPLETED","CANCELLED","PENDING_REVIEW").contains(task.getTaskStatus())) return List.of();
         return enabled.filter(tool -> tool.matches(task)).toList();
     }
 

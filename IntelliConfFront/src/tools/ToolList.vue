@@ -7,7 +7,7 @@ import http from '../utils/http'
 
 const props = defineProps<{ conferenceId: number; shortName: string; taskId?: number }>()
 const router = useRouter()
-const routes = { SEAL: 'ElectronicSeal', MAIL: 'MailCompose', INVITATION: 'InvitationGateway' } as const
+const routes = { DISCOVERY:'AuthorDiscovery', REGISTRATION_GAPS:'Registration', DELIVERY:'Program', SEAL: 'ElectronicSeal', MAIL: 'MailCompose', INVITATION: 'InvitationGateway' } as const
 interface Tool { code: keyof typeof routes; name: string; input: string; output: string }
 const tools = ref<Tool[]>([])
 const error = ref('')
@@ -45,8 +45,10 @@ async function launch(tool: Tool) {
         String(result.taskId ?? '') !== String(props.taskId ?? '')) {
       throw new Error(data.message || '工具上下文已失效')
     }
-    await router.push(conferenceLocation(routes[tool.code], props.shortName,
-      props.taskId ? { fromTask: String(props.taskId) } : {}))
+    await router.push(conferenceLocation(routes[tool.code], props.shortName, {
+      fromTask: props.taskId ? String(props.taskId) : undefined,
+      panel: tool.code === 'REGISTRATION_GAPS' ? 'gaps' : tool.code === 'DELIVERY' ? 'delivery' : undefined,
+    }))
   } catch (e: any) {
     ElMessage.error(e.response?.data?.message || e.message || '打开失败')
   } finally {

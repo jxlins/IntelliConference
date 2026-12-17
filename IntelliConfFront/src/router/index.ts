@@ -137,7 +137,7 @@ const router = createRouter({
 })
 
 // 简单的路由守卫（检查登录状态）
-const toolCodes = new Map([['InvitationGateway', 'INVITATION'], ['ElectronicSeal', 'SEAL'], ['MailCompose', 'MAIL']])
+const toolCodes = new Map([['AuthorDiscovery','DISCOVERY'],['InvitationGateway', 'INVITATION'], ['ElectronicSeal', 'SEAL'], ['MailCompose', 'MAIL']])
 router.beforeEach(async (to, _from, next) => {
   const token = localStorage.getItem('token')
   

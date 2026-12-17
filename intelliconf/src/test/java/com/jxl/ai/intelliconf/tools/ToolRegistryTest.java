@@ -20,7 +20,10 @@ class ToolRegistryTest {
     void enforcesOwnerAndAvailability() {
         assertTrue(registry.available(1L, "5", null).isEmpty());
         when(members.isOrganizer(1L, "5")).thenReturn(true);
-        assertEquals(2, registry.available(1L, "5", null).size());
+        assertEquals(5, registry.available(1L, "5", null).size());
+        assertEquals("Program", registry.open(1L,"5",null,"DELIVERY").route());
+        assertEquals("Registration", registry.open(1L,"5",null,"REGISTRATION_GAPS").route());
+        assertEquals("AuthorDiscovery", registry.open(1L,"5",null,"DISCOVERY").route());
         for (String code : List.of("SEAL", "UNKNOWN")) {
             assertThrows(ClientException.class, () -> registry.open(1L, "5", null, code));
         }
@@ -39,6 +42,12 @@ class ToolRegistryTest {
         when(tasks.selectOne(any())).thenReturn(task);
         assertEquals("InvitationGateway", registry.open(1L, "5", 2L, "INVITATION").route());
         assertThrows(ClientException.class, () -> registry.open(1L, "5", 2L, "MAIL"));
+        task.setStageCode("REGISTRATION");
+        task.setTaskCode("TRACK_AUTHOR_REGISTRATION");
+        assertEquals("Registration",registry.open(1L,"5",2L,"REGISTRATION_GAPS").route());
+        assertThrows(ClientException.class, () -> registry.open(1L,"5",2L,"DELIVERY"));
+        task.setTaskStatus("PENDING_REVIEW");
+        assertTrue(registry.available(1L,"5",2L).isEmpty());
         task.setTaskStatus("COMPLETED");
         assertThrows(ClientException.class, () -> registry.open(1L, "5", 2L, "INVITATION"));
     }
