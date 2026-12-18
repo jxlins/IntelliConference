@@ -25,15 +25,20 @@ public interface ConfTaskMapper extends BaseMapper<ConfTaskDO> {
             """)
     int unresolvedRecords(@Param("id") Long id, @Param("kind") String kind);
 
-    @Select("""
-            SELECT COUNT(*) FROM conf_task_dep d
+    String BLOCKED_DEPENDENCIES = """
+            FROM conf_task_dep d
             LEFT JOIN conf_task prior ON prior.conference_id = d.conference_id AND prior.id = d.from_task_id
-            WHERE d.conference_id = #{conferenceId} AND d.to_task_id = #{taskId} AND d.is_required = 1
+            WHERE d.conference_id = #{conferenceId} AND d.is_required = 1
               AND d.dep_type = 'FINISH_TO_START'
               AND (prior.id IS NULL OR prior.task_status <> 'COMPLETED'
                 OR (d.lag_days > 0 AND (prior.actual_end_time IS NULL
                     OR DATE_ADD(prior.actual_end_time, INTERVAL d.lag_days DAY) > CURRENT_TIMESTAMP)))
-            """)
+            """;
+
+    @Select("SELECT DISTINCT d.to_task_id " + BLOCKED_DEPENDENCIES)
+    java.util.Set<Long> blockedTaskIds(@Param("conferenceId") Long conferenceId);
+
+    @Select("SELECT COUNT(*) " + BLOCKED_DEPENDENCIES + " AND d.to_task_id = #{taskId}")
     int outstandingDependencies(@Param("conferenceId") Long conferenceId, @Param("taskId") Long taskId);
 
     @Update("""

@@ -152,9 +152,16 @@ class LifecycleMysqlIT {
         String oldLink = db.queryForObject("SELECT invitation_token FROM conf_member_invitation WHERE id=?",String.class,local);
         invite.cancelInvitation(1L,local,"2");
         assertThrows(ClientException.class, () -> invite.acceptInvitation(oldLink,"2"));
-        assertTrue(service.listGeneratedTasksForConference(1L,"2").stream().anyMatch(row -> row.getTaskId().equals(committeeId)));
+        assertTrue(service.listGeneratedTasksForConference(1L,"2").stream()
+                .anyMatch(row -> row.getTaskId().equals(committeeId) && row.getPersonalState() == null));
         assertEquals(1,service.listTaskAssigneeCandidates(1L,committeeId,"2").size());
         service.assignTask(1L,committeeId,"2",pick);
+        assertTrue(service.listGeneratedTasksForConference(1L,"2").stream()
+                .noneMatch(row -> row.getTaskId().equals(committeeId) && row.getPersonalState() != null));
+        login("3");
+        assertTrue(service.listGeneratedTasksForConference(1L,"3").stream()
+                .anyMatch(row -> row.getTaskId().equals(committeeId) && "ASSIGNED".equals(row.getPersonalState())));
+        assertThrows(ClientException.class, () -> service.listGeneratedTasksForConference(2L,"3"));
         login("1");
         invite.setDelegation(1L,secretary,false,"1");
         login("2");
@@ -188,6 +195,8 @@ class LifecycleMysqlIT {
         var second = all.get(1).getTaskId();
         db.update("INSERT INTO conf_task_dep(conference_id,from_task_id,to_task_id) VALUES(1,?,?)", first,second);
         assertEquals(1,tasks.outstandingDependencies(1L, second));
+        assertTrue(tasks.blockedTaskIds(1L).contains(second));
+        assertFalse(tasks.blockedTaskIds(2L).contains(second));
         assertThrows(ClientException.class, () -> service.completeTask(1L,second,"1",new TaskCompleteReqDTO()));
         assertThrows(ClientException.class, () -> service.transferTask(1L,first,"1",new TaskActionReqDTO()));
         assertThrows(ClientException.class, () -> invite.deleteInvitationAndMember(1L,
@@ -217,10 +226,17 @@ class LifecycleMysqlIT {
             }
             var result = service.completeTask(1L,id,"1",command);
             if ("PENDING_REVIEW".equals(result.getTaskStatus())) {
+                assertTrue(service.listGeneratedTasksForConference(1L,"1").stream()
+                        .anyMatch(entry -> entry.getTaskId().equals(id) && "WAIT_REVIEW".equals(entry.getPersonalState())));
                 assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"1",true,"self"));
                 login("3");
+                assertTrue(service.listGeneratedTasksForConference(1L,"3").stream()
+                        .anyMatch(entry -> entry.getTaskId().equals(id) && "REVIEW".equals(entry.getPersonalState())));
                 if (id.equals(committeeId)) {
                     service.reviewGeneratedTask(1L,id,"3",false,"please recheck");
+                    assertTrue(service.listGeneratedTasksForConference(1L,"3").stream()
+                            .anyMatch(entry -> entry.getTaskId().equals(id) && "REJECTED".equals(entry.getTaskStatus())
+                                    && "ASSIGNED".equals(entry.getPersonalState())));
                     login("1");
                     service.completeTask(1L,id,"1",command);
                     login("3");

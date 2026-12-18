@@ -163,23 +163,37 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     @Override
     public List<ConferenceTaskRespDTO> listGeneratedTasksForConference(Long conferenceId, String currentUserId) {
-        requireConferenceTaskViewPermission(conferenceId, currentUserId);
-        List<ConfStageDO> stages = loadConferenceStages(conferenceId);
-        if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
-            List<ConferenceTaskRespDTO> cachedTasks = getGeneratedTasksFromCache(conferenceId);
-            if (cachedTasks != null) {
-                return cachedTasks;
+        var conference = requireConferenceTaskViewPermission(conferenceId, currentUserId);
+        boolean owner = memberRoleService.isOrganizer(conferenceId, currentUserId);
+        var rows = owner ? getGeneratedTasksFromCache(conferenceId) : null;
+        if (rows == null) {
+            rows = listGeneratedTasksByConference(conferenceId, loadConferenceStages(conferenceId));
+            if (owner) putGeneratedTasksToCache(conferenceId, rows);
+        }
+        // Only the meeting-wide snapshot goes into Redis. Compute personal flags after reading it.
+        var visible = filterGeneratedTasksByVisibility(conferenceId, currentUserId, rows);
+        Long actor = parseLongSafely(currentUserId);
+        if (actor == null || "ARCHIVED".equals(conference.getCurrentState())) return visible;
+        boolean reviewer = isReviewer(conferenceId, currentUserId);
+        var blocked = conferenceTaskMapper.blockedTaskIds(conferenceId);
+        var completed = rows.stream().filter(row -> "COMPLETED".equals(row.getTaskStatus()))
+                .map(ConferenceTaskRespDTO::getTaskCode).collect(Collectors.toSet());
+        for (var row : visible) {
+            boolean assigned = actor.equals(row.getPrincipalUserId());
+            if ("PENDING_REVIEW".equals(row.getTaskStatus())) {
+                boolean submitted = actor.equals(row.getCompletedBy());
+                if (reviewer && !submitted && Boolean.TRUE.equals(row.getRequiresSubmission())) {
+                    row.setPersonalState("REVIEW");
+                } else if (assigned || submitted) {
+                    row.setPersonalState("WAIT_REVIEW");
+                }
+            } else if (assigned && assignableStatus(row.getTaskStatus())) {
+                String previous = TaskGate.prerequisite(row.getTaskCode());
+                boolean waiting = blocked.contains(row.getTaskId()) || (previous != null && !completed.contains(previous));
+                row.setPersonalState(waiting ? "WAIT_DEPENDENCY" : "ASSIGNED");
             }
         }
-        List<ConferenceTaskRespDTO> tasks = filterGeneratedTasksByVisibility(
-                conferenceId,
-                currentUserId,
-                listGeneratedTasksByConference(conferenceId, stages)
-        );
-        if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
-            putGeneratedTasksToCache(conferenceId, tasks);
-        }
-        return tasks;
+        return visible;
     }
 
     @Override
@@ -263,7 +277,11 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     }
 
     private boolean assignable(ConfTaskDO task) {
-        return Set.of("NOT_STARTED", "IN_PROGRESS", "REJECTED").contains(task.getTaskStatus());
+        return assignableStatus(task.getTaskStatus());
+    }
+
+    private boolean assignableStatus(String status) {
+        return status != null && Set.of("NOT_STARTED", "IN_PROGRESS", "REJECTED").contains(status);
     }
 
     private List<ConfMemberRoleDO> eligibleAssignees(ConfTaskDO task, Long target) {

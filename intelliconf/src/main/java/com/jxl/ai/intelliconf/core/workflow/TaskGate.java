@@ -39,6 +39,10 @@ public class TaskGate {
             Map.entry("SEND_DECISION_NOTICES", "PREPARE_DECISION_EMAILS"),
             Map.entry("FINAL_READINESS_CHECK", "CONDUCT_SYSTEM_REHEARSAL"));
 
+    public static String prerequisite(String taskCode) {
+        return PREVIOUS.get(taskCode);
+    }
+
     public static boolean sendsMail(ConfTaskDO task) {
         return "EMAIL".equals(task.getTaskType()) && !"PREPARE_DECISION_EMAILS".equals(task.getTaskCode());
     }
@@ -69,7 +73,7 @@ public class TaskGate {
         if (kind != null && tasks.unresolvedRecords(task.getConferenceId(),kind)>0) {
             throw new ClientException("请先由组织者在会务台账确认对应记录，且不得有待办项");
         }
-        String previous = PREVIOUS.get(task.getTaskCode());
+        String previous = prerequisite(task.getTaskCode());
         if (previous != null) {
             var before = tasks.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                     .eq(ConfTaskDO::getConferenceId, task.getConferenceId()).eq(ConfTaskDO::getTaskCode, previous));

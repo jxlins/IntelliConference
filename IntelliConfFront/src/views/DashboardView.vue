@@ -8,6 +8,9 @@ import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
+import PersonalWork from '../core/workflow/PersonalWork.vue'
+import { timestamp, type PersonalTask } from '../core/workflow/personalWork'
+
 interface ConferenceInfo {
   id: number
   title: string
@@ -35,7 +38,7 @@ interface StageInfo {
   progress?: number
 }
 
-interface TaskInfo {
+interface TaskInfo extends PersonalTask {
   taskId: number
   conferenceId: number
   stageId: number
@@ -150,6 +153,20 @@ const statusMap: Record<string, { label: string; type: 'success' | 'warning' | '
   ARCHIVED: { label: '已归档', type: 'info' },
 }
 
+const pendingReviewCount = ref<number | null>(null)
+const personal = ref(true)
+const loadError = ref('')
+const showPersonal = computed(() => personal.value && conferenceInfo.value?.setupStatus === 'TASK_GENERATED'
+  && conferenceInfo.value.currentState !== 'ARCHIVED')
+function taskContext(task: TaskInfo) {
+  return [stages.value.find(stage => stage.id === task.stageId)?.stageName, roleLabel(task.principalRole)].filter(Boolean).join(' · ')
+}
+watch(personal, async value => {
+  if (!value) {
+    await nextTick()
+    void revealCurrentStage()
+  }
+})
 const now = ref(Date.now())
 let clockTimer: ReturnType<typeof setInterval> | undefined
 const taskSection = ref<HTMLElement>()
@@ -170,11 +187,6 @@ const roleLabels: Record<string, string> = {
 function roleLabel(value?: string) { return value ? roleLabels[value] || value : '待确定角色' }
 function completionLabel(value?: string) {
   return ({ MANUAL_CONFIRM: '人工确认', FILE_UPLOAD: '提交附件', SYSTEM_CHECK: '系统检查' } as Record<string, string>)[value || ''] || '人工确认'
-}
-function timestamp(value?: string) {
-  if (!value) return NaN
-  const raw = value.replace(' ', 'T')
-  return new Date(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(raw) ? raw + '+08:00' : raw).getTime()
 }
 function isOpen(task: TaskInfo) { return !['COMPLETED', 'CANCELLED'].includes(task.taskStatus || '') }
 function isOverdue(task: TaskInfo) { return isOpen(task) && timestamp(task.plannedEndTime) < now.value }
@@ -332,17 +344,20 @@ async function loadDashboard() {
   }
 
   loading.value = true
+  loadError.value = ''
+  tasks.value = []
+  stages.value = []
+  conferenceInfo.value = null
+  pendingReviewCount.value = null
+  now.value = Date.now()
   try {
     const conferenceResp = await http.get(`/api/intelli-conf/v1/conference/${confId.value}`)
 
     if (!isSuccess(conferenceResp.data)) {
-      ElMessage.error(conferenceResp.data?.message || 'Failed to load conference info')
-      return
+      throw new Error(conferenceResp.data?.message || '会议加载失败')
     }
 
     conferenceInfo.value = conferenceResp.data.data
-    stages.value = []
-    tasks.value = []
     selectedStageId.value = null
     taskFilter.value = 'CURRENT'
     taskKeyword.value = ''
@@ -357,23 +372,19 @@ async function loadDashboard() {
     }
 
     if (conferenceInfo.value?.setupStatus === 'TASK_GENERATED') {
-      const taskResp = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/generated`)
-      if (isSuccess(taskResp.data)) {
-        tasks.value = taskResp.data.data || []
-        const resume = tasks.value.find(t => String(t.taskId) === route.query.resumeTask)
-        if (resume) await openTaskDetail(resume)
-      }
+      await loadGeneratedTasks()
+      const resume = tasks.value.find(t => String(t.taskId) === route.query.resumeTask)
+      if (resume) await openTaskDetail(resume)
     }
     void loadReviewCount()
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to load dashboard')
+    loadError.value = error.response?.data?.message || error.message || '工作台加载失败'
   } finally {
     loading.value = false
   }
 }
 
 /** 首页审核中心徽标：待审核邮件数量（潜在投稿者审核不计入） */
-const pendingReviewCount = ref<number | null>(null)
 async function loadReviewCount() {
   if (!conferenceInfo.value?.id) return
   try {
@@ -388,8 +399,24 @@ async function loadReviewCount() {
 async function loadGeneratedTasks() {
   if (!conferenceInfo.value?.id) return
   const taskResp = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/generated`)
-  if (isSuccess(taskResp.data)) {
-    tasks.value = taskResp.data.data || []
+  if (!isSuccess(taskResp.data) || !Array.isArray(taskResp.data.data)) {
+    throw new Error(taskResp.data?.message || '任务加载失败')
+  }
+  tasks.value = taskResp.data.data
+}
+
+async function refreshPersonal() {
+  if (loading.value) return
+  loading.value = true
+  try {
+    await loadGeneratedTasks()
+    now.value = Date.now()
+    void loadReviewCount()
+  } catch (error: any) {
+    tasks.value = []
+    loadError.value = error.response?.data?.message || error.message || '任务加载失败'
+  } finally {
+    loading.value = false
   }
 }
 
@@ -542,7 +569,6 @@ async function completeCurrentTask() {
     }
     ElMessage.success(result.taskStatus === 'PENDING_REVIEW' ? '已提交，等待其他审核人确认' : '任务已完成')
     await refreshWorkflow()
-    await loadGeneratedTasks()
     taskDrawerVisible.value = false
   } catch (error: any) {
     ElMessage.error(error.response?.data?.message || 'Failed to complete task')
@@ -727,8 +753,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         </div>
       </div>
       <div class="header-actions">
-        <el-button :icon="Message" type="primary" @click="goMailReview">待审核<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
-        <el-button :icon="Setting" @click="goSetup">流程设置</el-button>
+        <el-button :icon="Message" type="primary" @click="goMailReview">邮件待审<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
+        <el-button v-if="canAssignFromList" :icon="Setting" @click="goSetup">流程设置</el-button>
         <el-dropdown trigger="click">
           <el-button :icon="Setting">更多</el-button>
           <template #dropdown><el-dropdown-menu>
@@ -743,6 +769,19 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
     </header>
 
     <main class="console-main">
+      <el-alert v-if="loadError" type="error" :closable="false" :title="loadError">
+        <el-button @click="loadDashboard">重新加载</el-button>
+      </el-alert>
+      <template v-else-if="conferenceInfo">
+      <div v-if="conferenceInfo.setupStatus === 'TASK_GENERATED' && conferenceInfo.currentState !== 'ARCHIVED'" class="work-views">
+        <el-radio-group v-model="personal" aria-label="工作台视图">
+          <el-radio-button :value="true">我的工作</el-radio-button>
+          <el-radio-button :value="false">{{ canAssignFromList ? '会议总览' : '任务与时间轴' }}</el-radio-button>
+        </el-radio-group>
+      </div>
+      <PersonalWork v-if="showPersonal" :tasks="tasks" :now="now" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'"
+        :format-time="formatDateTime" :context="taskContext" @open="openTaskDetail" @refresh="refreshPersonal" />
+      <template v-else>
       <section class="metric-grid" aria-label="事务快捷筛选">
         <button type="button" class="metric-card" :class="{ selected: taskFilter === 'CURRENT' && selectedStageId === null }" @click="applyTaskFilter('CURRENT')">
           <span>当前待办</span><strong>{{ currentTaskCount }}</strong><small>已到开始时间，含逾期事务 →</small>
@@ -751,7 +790,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <span>逾期事务</span><strong>{{ overdueTaskCount }}</strong><small>优先处理超期事项 →</small>
         </button>
         <button type="button" class="metric-card review-pending" @click="goMailReview">
-          <span>待审核</span><strong>{{ pendingReviewCount ?? '—' }}</strong><small>{{ pendingReviewCount === null ? '数量暂不可用，进入查看' : '审核后按计划发送' }} →</small>
+          <span>邮件待审</span><strong>{{ pendingReviewCount ?? '—' }}</strong><small>{{ pendingReviewCount === null ? '数量暂不可用，进入查看' : '审核后按计划发送' }} →</small>
         </button>
         <button type="button" class="metric-card" :class="{ selected: taskFilter === 'UNASSIGNED' && selectedStageId === null }" @click="applyTaskFilter('UNASSIGNED')">
           <span>待指派</span><strong>{{ unassignedTaskCount }}</strong><small>未确认负责人，含后续计划 →</small>
@@ -802,7 +841,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             </article>
             <el-empty v-if="!visibleTasks.length" :description="tasks.length ? '当前筛选下没有事务' : '会议任务尚未生成'">
               <el-button v-if="tasks.length" @click="resetTaskFilters">查看全部事务</el-button>
-              <el-button v-else type="primary" @click="goSetup">完善会议流程</el-button>
+              <el-button v-else-if="canAssignFromList" type="primary" @click="goSetup">完善会议流程</el-button>
             </el-empty>
           </div>
         </section>
@@ -842,7 +881,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
       <section class="timeline-panel">
         <div class="panel-heading">
           <div><h2>全流程时间轴</h2><p class="panel-subtitle">点击阶段查看对应事务 · {{ conferenceInfo?.meetingZone || 'Asia/Shanghai' }}</p></div>
-          <el-button text type="primary" @click="goSetup">调整时间</el-button>
+          <el-button v-if="canAssignFromList" text type="primary" @click="goSetup">调整时间</el-button>
         </div>
         <el-empty v-if="!stages.length" description="尚未生成会议流程阶段" />
         <div v-else ref="stageStrip" class="stage-strip">
@@ -856,6 +895,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           </button>
         </div>
       </section>
+      </template>
+      </template>
     </main>
 
     <el-drawer v-model="taskDrawerVisible" size="min(560px, 100vw)" :title="activeTask?.taskName || '事务详情'">
@@ -1008,6 +1049,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
 .meta-row { display:flex; align-items:center; gap:8px; color:#526077; font-size:13px; flex-wrap:wrap; }
 .header-actions { display:flex; flex-shrink:0; gap:8px; align-items:center; flex-wrap:wrap; }
 .header-actions :deep(.el-button + .el-button) { margin-left:0; }
+.work-views { margin-bottom:16px }
 .console-main { max-width:1600px; padding:24px; margin:auto; }
 .metric-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-bottom:22px; }
 .metric-card { display:flex; flex-direction:column; gap:8px; padding:17px 20px; text-align:left; color:inherit; background:#fff; border:1px solid #dce4ef; border-radius:12px; cursor:pointer; font:inherit; transition:border-color .15s, background .15s; }
