@@ -14,6 +14,11 @@ import static org.mockito.Mockito.*;
 class ToolRegistryTest {
     private final ConferenceMemberRoleService members = mock(ConferenceMemberRoleService.class);
     private final ConfTaskMapper tasks = mock(ConfTaskMapper.class);
+    @org.junit.jupiter.api.BeforeEach
+    void openConference() {
+        when(tasks.toolConferenceOpen(1L)).thenReturn(1);
+    }
+
     private final ToolRegistry registry = new ToolRegistry(members, tasks, "SEAL");
 
     @Test
@@ -31,6 +36,26 @@ class ToolRegistryTest {
         var mail = registry.open(1L, "5", null, "MAIL");
         assertEquals(1L, mail.conferenceId());
         assertEquals("MailCompose", mail.route());
+    }
+
+    @Test
+    void assignmentOnlyGrantsMatchingTaskTools() {
+        var task = ConfTaskDO.builder().conferenceId(1L).id(2L).stageCode("CONFERENCE_PREPARATION")
+                .taskCode("PROCESS_VISA_INVITATION_LETTERS").taskType("DOCUMENT")
+                .principalUserId(6L).principalRole("SECRETARY").taskStatus("IN_PROGRESS").build();
+        when(tasks.selectOne(any())).thenReturn(task);
+        when(members.hasRole(1L,"6","SECRETARY")).thenReturn(true);
+        var enabled = new ToolRegistry(members,tasks,"");
+        assertTrue(enabled.available(1L,"6",null).isEmpty());
+        assertEquals("ElectronicSeal",enabled.open(1L,"6",2L,"SEAL").route());
+        assertThrows(ClientException.class, () -> registry.open(1L,"6",2L,"SEAL"));
+        assertThrows(ClientException.class, () -> enabled.open(2L,"6",2L,"SEAL"));
+        assertThrows(ClientException.class, () -> enabled.open(1L,"6",2L,"MAIL"));
+        task.setPrincipalUserId(7L);
+        assertThrows(ClientException.class, () -> enabled.open(1L,"6",2L,"SEAL"));
+        task.setPrincipalUserId(6L);
+        when(members.hasRole(1L,"6","SECRETARY")).thenReturn(false);
+        assertTrue(enabled.available(1L,"6",2L).isEmpty());
     }
 
     @Test

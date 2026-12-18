@@ -54,6 +54,7 @@ interface MailTask {
 const route = useRoute()
 const router = useRouter()
 const confKey = computed(() => getConferenceId(route.query))
+const owner = ref(false)
 const conferenceId = ref<number | null>(null)
 const conferenceTitle = ref('')
 const conferenceShortName = ref('')
@@ -269,6 +270,7 @@ async function loadPage() {
     const conferenceResp = await http.get(`/api/intelli-conf/v1/conference/${confKey.value}`)
     if (!isSuccess(conferenceResp.data)) throw new Error(conferenceResp.data?.message || '会议信息加载失败')
     const conference = conferenceResp.data.data || {}
+    owner.value = !!conference.organizer
     conferenceId.value = conference.id
     conferenceTitle.value = conference.title || conference.shortName
     conferenceShortName.value = conference.shortName || confKey.value
@@ -590,7 +592,7 @@ onMounted(loadPage)
           </div>
           <el-alert v-if="activeTask.errorMsg" :title="activeTask.errorMsg" type="warning" :closable="false" />
           <el-alert v-if="activeTask.mailPlanStatus === 'PENDING_REVIEW'" title="以下内容由会议场景模板自动生成，请审核并按需修改；正文为纯文本便于查看。" type="info" :closable="false" show-icon />
-          <el-form label-position="top" class="review-form" :disabled="!!activeTask.planId && activeTask.mailPlanStatus !== 'PENDING_REVIEW'">
+          <el-form label-position="top" class="review-form" :disabled="!owner || !!activeTask.planId && activeTask.mailPlanStatus !== 'PENDING_REVIEW'">
             <el-form-item label="邮件主题" required><el-input v-model="mailForm.subject" /></el-form-item>
             <el-form-item required>
               <template #label>
@@ -624,10 +626,13 @@ onMounted(loadPage)
           </el-form>
           <div class="drawer-actions">
             <el-button @click="drawerVisible = false">稍后处理</el-button>
+            <span v-if="!owner">邮件计划由会议创建者审批和重试。</span>
+            <template v-if="owner">
             <el-button v-if="['PARTIAL', 'FAILED'].includes(activeTask.mailPlanStatus || '')" :loading="approving" @click="revisitPlan('retry')">重试未成功地址</el-button>
             <el-button v-if="activeTask.mailPlanStatus === 'REJECTED'" :loading="approving" @click="revisitPlan('regenerate')">重新生成草稿</el-button>
             <el-button v-if="activeTask.mailPlanStatus === 'PENDING_REVIEW'" type="danger" plain :loading="rejecting" @click="rejectMail">拒绝</el-button>
             <el-button v-if="activeTask.mailPlanStatus === 'PENDING_REVIEW'" type="primary" :loading="approving" @click="approveMail">审核通过并加入发送队列</el-button>
+            </template>
           </div>
         </template>
       </div>

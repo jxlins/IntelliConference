@@ -9,6 +9,15 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ConfTaskMapper extends BaseMapper<ConfTaskDO> {
+    @Select("SELECT COUNT(*) FROM conferences WHERE id=#{id} AND del_flag=0 AND COALESCE(current_state,'')!='ARCHIVED'")
+    int toolConferenceOpen(@Param("id") Long id);
+
+    @Update("""
+            UPDATE conf_tool_run SET state='INVALIDATED',finished_at=CURRENT_TIMESTAMP(3)
+            WHERE conference_id=#{conference} AND task_id=#{task} AND state IN ('PENDING_APPROVAL','APPROVED')
+            """)
+    int revokeToolApprovals(@Param("conference") Long conference, @Param("task") Long task);
+
     @Select("""
             SELECT COUNT(*) FROM conf_workflow_profile profile WHERE profile.conference_id=#{id}
             AND (NOT EXISTS (SELECT 1 FROM conf_program p WHERE p.conference_id=profile.conference_id AND outcome<>'CANCELLED')

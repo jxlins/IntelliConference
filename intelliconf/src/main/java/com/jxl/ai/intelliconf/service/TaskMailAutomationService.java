@@ -73,14 +73,23 @@ public class TaskMailAutomationService {
 
     @Transactional
     public List<TaskMailPlanRespDTO> listPlans(Long conferenceId) {
-        memberRoleService.requireMember(conferenceId, currentUserId());
+        String actor = currentUserId();
+        memberRoleService.requireMember(conferenceId,actor);
+        boolean owner = memberRoleService.isOrganizer(conferenceId,actor);
         List<ConfTaskDO> emailTasks = taskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId, conferenceId)
                 .eq(ConfTaskDO::getTaskType, "EMAIL")
                 .orderByAsc(ConfTaskDO::getPlannedStartTime));
-        for (ConfTaskDO task : emailTasks) createPlanIfMissingWhenNear(task);
+        if (owner) {
+            for (ConfTaskDO task : emailTasks) createPlanIfMissingWhenNear(task);
+        }
+        var assigned = emailTasks.stream()
+                .filter(task -> task.getPrincipalUserId() != null && task.getPrincipalUserId().toString().equals(actor))
+                .map(ConfTaskDO::getId).toList();
+        if (!owner && assigned.isEmpty()) return List.of();
         return planMapper.selectList(Wrappers.lambdaQuery(ConfTaskMailPlanDO.class)
                         .eq(ConfTaskMailPlanDO::getConferenceId, conferenceId)
+                        .in(!owner,ConfTaskMailPlanDO::getTaskId,assigned)
                         .orderByAsc(ConfTaskMailPlanDO::getPlannedSendTime))
                 .stream().map(this::toResp).toList();
     }
@@ -144,6 +153,8 @@ public class TaskMailAutomationService {
     /** 待审核邮件数量（用于首页审核中心徽标；潜在投稿者审核不计入） */
     @Transactional(readOnly = true)
     public int countPendingReview(Long conferenceId) {
+        memberRoleService.requireMember(conferenceId,currentUserId());
+        if (!memberRoleService.isOrganizer(conferenceId,currentUserId())) return 0;
         Long count = planMapper.selectCount(Wrappers.lambdaQuery(ConfTaskMailPlanDO.class)
                 .eq(ConfTaskMailPlanDO::getConferenceId, conferenceId)
                 .eq(ConfTaskMailPlanDO::getStatus, "PENDING_REVIEW"));
@@ -446,13 +457,8 @@ public class TaskMailAutomationService {
         String userId = currentUserId();
         if (task == null || !conferenceId.equals(task.getConferenceId()) || !TaskGate.sendsMail(task)
                 || List.of("COMPLETED", "CANCELLED").contains(task.getTaskStatus())) throw new ClientException("任务已结束或无效");
-        memberRoleService.requireMember(conferenceId, userId);
-        if (memberRoleService.isOrganizer(conferenceId, userId)) return;
-        try {
-            if (task != null && task.getPrincipalUserId() != null && task.getPrincipalUserId().equals(Long.valueOf(userId))) return;
-        } catch (NumberFormatException ignored) {
-        }
-        throw new ClientException("只有任务负责人或会议组织者可以审核邮件");
+        memberRoleService.requireOrganizer(conferenceId, userId);
+        if (taskMapper.toolConferenceOpen(conferenceId) != 1) throw new ClientException("会议不可操作");
     }
 
     private ConfTaskMailPlanDO requirePlan(Long conferenceId, Long planId) {

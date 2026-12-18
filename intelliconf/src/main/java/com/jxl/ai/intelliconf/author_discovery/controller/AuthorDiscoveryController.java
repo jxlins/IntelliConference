@@ -11,6 +11,7 @@ import com.jxl.ai.intelliconf.author_discovery.tool.PotentialAuthorDiscoveryTool
 import com.jxl.ai.intelliconf.common.convention.result.Result;
 import com.jxl.ai.intelliconf.common.convention.result.Results;
 import lombok.RequiredArgsConstructor;
+import com.jxl.ai.intelliconf.tools.ToolExecution;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -27,36 +28,41 @@ public class AuthorDiscoveryController {
     private final PotentialAuthorDiscoveryTool discoveryTool;
     private final AuthorDiscoveryService authorDiscoveryService;
     private final com.jxl.ai.intelliconf.author_discovery.service.DiscoveryJobRunner runner;
-    private final com.jxl.ai.intelliconf.service.ConferenceMemberRoleService permissions;
+    private final ToolExecution execution;
+    private final jakarta.servlet.http.HttpServletRequest http;
     private final com.jxl.ai.intelliconf.author_discovery.repository.AuthorDiscoveryJobMapper jobs;
     private final com.jxl.ai.intelliconf.author_discovery.repository.PotentialAuthorMapper candidates;
 
     private void authorize(Long conferenceId) {
         String id = com.jxl.ai.intelliconf.common.biz.user.UserContext.getUserId();
         if (id == null) id = com.jxl.ai.intelliconf.common.biz.user.UserContext.getUsername();
-        permissions.requireOrganizer(conferenceId, id);
-        tools.requireEnabled(conferenceId, "DISCOVERY");
+        tools.open(conferenceId,id,ToolExecution.taskId(http),"DISCOVERY");
     }
 
-    private void authorizeJob(Long id) {
+    private Long authorizeJob(Long id) {
         var job = jobs.selectById(id);
         if (job == null) throw new com.jxl.ai.intelliconf.common.convention.exception.ClientException("发现任务不存在");
         authorize(job.getConferenceId());
+        return job.getConferenceId();
     }
 
     private void authorizeCandidate(Long id) {
         var author = candidates.selectById(id);
         if (author == null) throw new com.jxl.ai.intelliconf.common.convention.exception.ClientException("候选作者不存在");
-        authorize(author.getConferenceId());
+        tools.requireEnabled(author.getConferenceId(),"DISCOVERY");
     }
 
     @PostMapping("/api/author-discovery/jobs/{jobId}/start")
     public Result<AuthorDiscoveryJobRespDTO> start(@PathVariable Long jobId,
             @RequestBody(required = false) CreateAuthorDiscoveryJobReqDTO request) {
-        authorizeJob(jobId);
-        runner.start(jobId, request == null || !Boolean.FALSE.equals(request.getEnableCrossref()),
-                request == null || !Boolean.FALSE.equals(request.getEnableEmailExtraction()));
-        return Results.success(authorDiscoveryService.getJob(jobId));
+        Long conference = authorizeJob(jobId);
+        boolean crossref = request == null || !Boolean.FALSE.equals(request.getEnableCrossref());
+        boolean extract = request == null || !Boolean.FALSE.equals(request.getEnableEmailExtraction());
+        return Results.success(execution.execute(conference,ToolExecution.taskId(http),"DISCOVERY",
+                http.getHeader("X-Request-Id"),ToolExecution.digest(jobId,crossref,extract), () -> {
+                    runner.start(jobId,crossref,extract);
+                    return authorDiscoveryService.getJob(jobId);
+                }, job -> new ToolExecution.Outcome("SUCCESS","已提交检索作业 #"+jobId+"，实际结果请在作者发现中核对")));
     }
 
     @PostMapping("/api/conferences/{conferenceId}/author-discovery/jobs")
@@ -78,11 +84,14 @@ public class AuthorDiscoveryController {
     @PostMapping("/api/author-discovery/jobs/{jobId}/run")
     public Result<RunAuthorDiscoveryResultDTO> runJob(@PathVariable Long jobId,
                                                       @RequestBody(required = false) CreateAuthorDiscoveryJobReqDTO requestParam) {
-        authorizeJob(jobId);
+        Long conference = authorizeJob(jobId);
         // TODO: Switch author discovery execution to an async job runner after the task framework is ready.
         boolean enableCrossref = requestParam == null || !Boolean.FALSE.equals(requestParam.getEnableCrossref());
         boolean enableEmailExtraction = requestParam == null || !Boolean.FALSE.equals(requestParam.getEnableEmailExtraction());
-        return Results.success(discoveryTool.runJob(jobId, enableCrossref, enableEmailExtraction));
+        return Results.success(execution.execute(conference,ToolExecution.taskId(http),"DISCOVERY",
+                http.getHeader("X-Request-Id"), ToolExecution.digest(jobId,enableCrossref,enableEmailExtraction),
+                () -> discoveryTool.runJob(jobId,enableCrossref,enableEmailExtraction),
+                result -> new ToolExecution.Outcome("SUCCESS","已运行检索作业 #"+jobId)));
     }
 
     @PostMapping("/api/author-discovery/jobs/{jobId}/cancel")

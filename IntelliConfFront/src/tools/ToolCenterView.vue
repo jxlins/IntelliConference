@@ -2,13 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getConferenceId } from '../router/navigation'
-import { resolveConferenceId } from '../core/conference'
+import { resolveConference } from '../core/conference'
 import ToolHistory from './ToolHistory.vue'
 import ToolList from './ToolList.vue'
 
 const route = useRoute()
 const shortName = computed(() => getConferenceId(route.query))
 const conferenceId = ref<number>()
+const owner = ref(false)
 const problem = ref('')
 watch(shortName, async (key, _, onCleanup) => {
   let stale = false
@@ -16,8 +17,11 @@ watch(shortName, async (key, _, onCleanup) => {
   conferenceId.value = undefined
   problem.value = ''
   try {
-    const id = await resolveConferenceId(key)
-    if (!stale) conferenceId.value = id
+    const info = await resolveConference(key)
+    if (!stale) {
+      owner.value = !!info.access?.owner
+      conferenceId.value = info.id
+    }
   } catch {
     if (!stale) problem.value = '无法获取会议信息，请返回工作台检查会议状态。'
   }
@@ -34,7 +38,7 @@ watch(shortName, async (key, _, onCleanup) => {
     <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
     <ToolList v-else-if="conferenceId" :conference-id="conferenceId" :short-name="shortName" />
     <el-skeleton v-else animated :rows="5" />
-    <ToolHistory v-if="conferenceId" :conference-id="conferenceId" />
+    <ToolHistory v-if="conferenceId && owner" can-review :conference-id="conferenceId" />
   </main>
 </template>
 

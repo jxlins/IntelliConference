@@ -753,7 +753,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         </div>
       </div>
       <div class="header-actions">
-        <el-button :icon="Message" type="primary" @click="goMailReview">邮件待审<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
+        <el-button :icon="Message" type="primary" @click="goMailReview">{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
         <el-button v-if="canAssignFromList" :icon="Setting" @click="goSetup">流程设置</el-button>
         <el-dropdown trigger="click">
           <el-button :icon="Setting">更多</el-button>
@@ -790,7 +790,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <span>逾期事务</span><strong>{{ overdueTaskCount }}</strong><small>优先处理超期事项 →</small>
         </button>
         <button type="button" class="metric-card review-pending" @click="goMailReview">
-          <span>邮件待审</span><strong>{{ pendingReviewCount ?? '—' }}</strong><small>{{ pendingReviewCount === null ? '数量暂不可用，进入查看' : '审核后按计划发送' }} →</small>
+          <span>{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}</span><strong>{{ pendingReviewCount ?? '—' }}</strong><small>{{ pendingReviewCount === null ? '数量暂不可用，进入查看' : '审核后按计划发送' }} →</small>
         </button>
         <button type="button" class="metric-card" :class="{ selected: taskFilter === 'UNASSIGNED' && selectedStageId === null }" @click="applyTaskFilter('UNASSIGNED')">
           <span>待指派</span><strong>{{ unassignedTaskCount }}</strong><small>未确认负责人，含后续计划 →</small>
@@ -922,7 +922,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
-          <ToolHistory v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
+          <ToolHistory :can-review="conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
 

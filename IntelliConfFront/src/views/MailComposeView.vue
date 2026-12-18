@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import http from '../utils/http'
+import ToolApproval from '../tools/ToolApproval.vue'
 import { executionHeaders } from '../tools/execution'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
@@ -40,6 +41,13 @@ const conferenceId = ref<number | null>(null)
 
 const loading = ref(false)
 const sending = ref(false)
+const worker = ref(false)
+const approval = ref<InstanceType<typeof ToolApproval>>()
+const manualEmails = ref('')
+const requesting = computed(() => worker.value && !approval.value?.approved)
+const recipients = computed(() => worker.value
+  ? Array.from(new Set(manualEmails.value.split(/[\s,;，；]+/).filter(Boolean))).map(email => ({ name:'', email }))
+  : selectedRows.value.map(item => ({name:item.name, email:item.email})))
 const participants = ref<Participant[]>([])
 const selectedRows = ref<Participant[]>([])
 const keyword = ref('')
@@ -93,7 +101,7 @@ async function apiSendBasicMail(payload: {
   contentBody: string
   recipients: RecipientPayload[]
 }) {
-  const res = await http.post('/api/mail/basic-send', payload, { headers: executionHeaders(route.query), timeout: 120000 })
+  const res = await http.post('/api/mail/basic-send', payload, { headers: approval.value?.headers() ?? executionHeaders(route.query), timeout: 120000 })
   if (res.data.code !== '0') throw new Error(res.data.message || '发送失败')
   return res.data.data
 }
@@ -154,6 +162,8 @@ async function loadData() {
     const conf = await apiGetConferenceByShortName(confShortName.value)
     conferenceId.value = conf.id
     conferenceTitle.value = conf.title || conf.shortName || confShortName.value
+    worker.value = !conf.organizer
+    if (worker.value) return
     await loadParticipants()
     await loadTemplates()
   } catch (err: any) {
@@ -261,7 +271,11 @@ async function handleSend() {
     ElMessage.warning('请输入邮件内容')
     return
   }
-  if (selectedRows.value.length === 0) {
+  if (worker.value && recipients.value.some(r => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email))) {
+    ElMessage.warning('请核对收件人地址')
+    return
+  }
+  if (recipients.value.length === 0) {
     ElMessage.warning('请至少勾选一个发送对象')
     return
   }
@@ -272,18 +286,20 @@ async function handleSend() {
       confId: conferenceId.value,
       subject: form.value.subject.trim(),
       contentBody: form.value.contentBody.trim(),
-      recipients: selectedRows.value.map((item) => ({
-        name: item.name,
-        email: item.email,
-      })),
+      recipients: recipients.value,
     }
 
     const confirmed = await ElMessageBox.confirm(
       `会议：${conferenceTitle.value}\n主题：${payload.subject}\n共 ${payload.recipients.length} 位收件人：${payload.recipients.map(r => r.email).join('、')}`,
-      '核对收件人及邮件主题', { confirmButtonText: '确认发送', cancelButtonText: '返回修改' },
+      '核对收件人及邮件主题', { confirmButtonText: requesting.value ? '提交申请' : '确认发送', cancelButtonText: '返回修改' },
     ).catch(() => false)
     if (!confirmed || payload.confId !== conferenceId.value) return
     const result = await apiSendBasicMail(payload)
+    if (worker.value) await approval.value?.refresh()
+    if (!result) {
+      ElMessage.success('发信申请已提交，尚未发送')
+      return
+    }
     ElMessage.success(`发送完成：成功 ${result.successCount || 0}，失败 ${result.failCount || 0}`)
   } catch (err: any) {
     ElMessage.error(err.response?.data?.message || err.message || '请核对执行记录后再重试')
@@ -331,8 +347,11 @@ onMounted(() => {
         <div class="panel">
           <div class="recipient-head">
             <h3>发送对象</h3>
-            <el-tag type="info">已选 {{ selectedRows.length }}</el-tag>
+            <el-tag type="info">已选 {{ recipients.length }}</el-tag>
           </div>
+          <el-input v-if="worker" v-model="manualEmails" type="textarea" :rows="10"
+            placeholder="按行填写已核对的收件人邮箱。审批后请保持地址与顺序不变。" />
+          <template v-else>
           <el-input
             v-model="keyword"
             clearable
@@ -351,11 +370,14 @@ onMounted(() => {
             <el-table-column prop="email" label="邮箱" min-width="220" />
             <el-table-column prop="role" label="角色" width="110" />
           </el-table>
+          </template>
         </div>
       </el-col>
     </el-row>
 
-    <el-row :gutter="20" class="template-row">
+    <el-alert v-if="route.query.fromTask" type="info" :closable="false" title="此处为单次发信，不会完成任务或替代自动邮件计划。请先核对计划，避免重复通知。" />
+    <ToolApproval v-if="worker && conferenceId" ref="approval" :conference-id="conferenceId" code="MAIL" />
+    <el-row v-if="!worker" :gutter="20" class="template-row">
       <el-col :xs="24" :lg="14">
         <div class="panel">
           <div class="panel-head">
@@ -433,7 +455,7 @@ onMounted(() => {
 
     <div class="actions">
       <el-button @click="handleBack">取消</el-button>
-      <el-button type="primary" :loading="sending" @click="handleSend">发送邮件</el-button>
+      <el-button type="primary" :loading="sending" @click="handleSend">{{ requesting ? '提交发信申请' : '发送邮件' }}</el-button>
     </div>
   </div>
 </template>

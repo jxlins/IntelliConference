@@ -322,6 +322,9 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         Date now = new Date();
         Long oldPrincipalUserId = task.getPrincipalUserId();
         String oldPrincipalName = task.getPrincipalName();
+        if (oldPrincipalUserId != null && !oldPrincipalUserId.equals(memberRole.getUserId())) {
+            conferenceTaskMapper.revokeToolApprovals(conferenceId,taskId);
+        }
         task.setPrincipalUserId(memberRole.getUserId());
         task.setPrincipalName(memberRole.getMemberName());
         task.setUpdateUser(operatorId);

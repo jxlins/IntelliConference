@@ -19,8 +19,19 @@ public class ToolController {
     @GetMapping("/runs")
     public Result<List<ToolExecution.Run>> recent(@PathVariable Long conferenceId,
                                                  @RequestParam(required = false) Long taskId) {
-        members.requireOrganizer(conferenceId, UserContext.getUserId());
-        return Results.success(execution.recent(conferenceId, taskId));
+        String actor = UserContext.getUserId();
+        if (members.isOrganizer(conferenceId,actor)) return Results.success(execution.recent(conferenceId,taskId));
+        if (taskId == null || registry.available(conferenceId,actor,taskId).isEmpty()) {
+            throw new com.jxl.ai.intelliconf.common.convention.exception.ClientException("仅当前负责人可查阅本人任务记录");
+        }
+        return Results.success(execution.recent(conferenceId,taskId,actor));
+    }
+
+    @PostMapping("/runs/{id}/review")
+    public Result<Void> review(@PathVariable Long conferenceId, @PathVariable long id,
+                               @RequestParam Long taskId, @RequestParam String code, @RequestParam boolean approve) {
+        execution.review(conferenceId,taskId,id,code,approve);
+        return Results.success();
     }
 
     @GetMapping

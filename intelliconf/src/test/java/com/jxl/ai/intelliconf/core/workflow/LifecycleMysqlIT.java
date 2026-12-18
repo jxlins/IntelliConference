@@ -36,6 +36,110 @@ class LifecycleMysqlIT {
         UserContext.setUser(UserInfoDTO.builder().userId(id).username("test" + id).build());
     }
 
+    private void verifyToolApproval(ConferenceMemberRoleServiceImpl members, ConfTaskMapper tasks, ConferenceTaskServiceImpl service) {
+        var registry = new com.jxl.ai.intelliconf.tools.ToolRegistry(members,tasks,"");
+        var runs = new com.jxl.ai.intelliconf.tools.ToolExecution(registry,db);
+        long id = db.queryForObject("SELECT id FROM conf_task WHERE conference_id=1 AND task_code='PROCESS_VISA_INVITATION_LETTERS'",Long.class);
+        db.update("UPDATE conf_task SET principal_user_id=2 WHERE conference_id=1 AND id=?",id);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-Task-Id",String.valueOf(id));
+        java.util.function.Function<String,Integer> submit = value -> runs.controlled(request,1L,"SEAL",
+                com.jxl.ai.intelliconf.tools.ToolExecution.digest(value),"fixture",calls::incrementAndGet,
+                result -> new com.jxl.ai.intelliconf.tools.ToolExecution.Outcome("SUCCESS","done"));
+        login("2");
+        assertThrows(ClientException.class, () -> submit.apply("a"));
+        request.addHeader("X-Tool-Intent","REQUEST");
+        request.addHeader("X-Review-Ref","mock-001");
+        assertNull(submit.apply("a"));
+        long approval = runs.recent(1L,id,"2").get(0).id();
+        assertTrue(runs.recent(1L,id,"3").isEmpty());
+        assertThrows(ClientException.class, () -> runs.review(1L,id,approval,"SEAL",true));
+        login("1");
+        assertThrows(ClientException.class, () -> runs.review(2L,id,approval,"SEAL",true));
+        runs.review(1L,id,approval,"SEAL",true);
+        assertThrows(ClientException.class, () -> runs.review(1L,id,approval,"SEAL",false));
+        login("2");
+        request.removeHeader("X-Tool-Intent");
+        request.addHeader("X-Tool-Intent","EXECUTE");
+        request.addHeader("X-Approval-Id",String.valueOf(approval));
+        assertThrows(ClientException.class, () -> submit.apply("b"));
+        assertEquals(0,calls.get());
+        assertEquals(1,submit.apply("a"));
+        assertThrows(ClientException.class, () -> submit.apply("a"));
+        assertEquals(1,calls.get());
+        request.removeHeader("X-Tool-Intent");
+        request.addHeader("X-Tool-Intent","REQUEST");
+        assertNull(submit.apply("a"));
+        long rejected = runs.recent(1L,id,"2").get(0).id();
+        login("1");
+        runs.review(1L,id,rejected,"SEAL",false);
+        login("2");
+        request.removeHeader("X-Tool-Intent");
+        request.removeHeader("X-Approval-Id");
+        request.addHeader("X-Tool-Intent","EXECUTE");
+        request.addHeader("X-Approval-Id",String.valueOf(rejected));
+        assertThrows(ClientException.class, () -> submit.apply("a"));
+        request.removeHeader("X-Tool-Intent");
+        request.addHeader("X-Tool-Intent","REQUEST");
+        assertNull(submit.apply("a"));
+        long stale = runs.recent(1L,id,"2").get(0).id();
+        login("1");
+        runs.review(1L,id,stale,"SEAL",true);
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 1,4,role_code,role_name,committee_type,committee_name FROM conf_committee_role_def
+                WHERE role_code='SECRETARY'
+                """);
+        var assign = new TaskAssignReqDTO();
+        assign.setAssigneeUserId(4L);
+        service.assignTask(1L,id,"1",assign);
+        login("2");
+        assertThrows(ClientException.class, () -> submit.apply("a"));
+        login("1");
+        assign.setAssigneeUserId(2L);
+        service.assignTask(1L,id,"1",assign);
+        login("2");
+        request.removeHeader("X-Tool-Intent");
+        request.removeHeader("X-Approval-Id");
+        request.addHeader("X-Tool-Intent","EXECUTE");
+        request.addHeader("X-Approval-Id",String.valueOf(stale));
+        assertThrows(ClientException.class, () -> submit.apply("a"));
+        assertEquals("INVALIDATED",runs.recent(1L,id,"2").get(0).state());
+        assertEquals(1,calls.get());
+        login("1");
+        db.update("UPDATE conf_member_role SET member_status='REMOVED' WHERE conference_id=1 AND user_id=4 AND role_code='SECRETARY'");
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 1,2,role_code,role_name,committee_type,committee_name FROM conf_committee_role_def
+                WHERE role_code='PUBLICITY_CHAIR'
+                """);
+        long mail = db.queryForObject("SELECT id FROM conf_task WHERE conference_id=1 AND task_code='SEND_FIRST_CFP_EMAIL'",Long.class);
+        service.assignTask(1L,mail,"1",assign);
+        login("2");
+        request.removeHeader("X-Task-Id");
+        request.removeHeader("X-Tool-Intent");
+        request.removeHeader("X-Approval-Id");
+        request.addHeader("X-Task-Id",String.valueOf(mail));
+        request.addHeader("X-Tool-Intent","REQUEST");
+        java.util.function.Function<String,Integer> send = recipient -> runs.controlled(request,1L,"MAIL",
+                com.jxl.ai.intelliconf.tools.ToolExecution.digest("sample","body",recipient),"fixture",calls::incrementAndGet,
+                result -> new com.jxl.ai.intelliconf.tools.ToolExecution.Outcome("SUCCESS","mock only"));
+        assertNull(send.apply("a@example.org"));
+        var mailRun = runs.recent(1L,mail,"2").get(0);
+        assertFalse(mailRun.summary().contains("example.org"));
+        login("1");
+        runs.review(1L,mail,mailRun.id(),"MAIL",true);
+        login("2");
+        request.removeHeader("X-Tool-Intent");
+        request.addHeader("X-Tool-Intent","EXECUTE");
+        request.addHeader("X-Approval-Id",String.valueOf(mailRun.id()));
+        assertThrows(ClientException.class, () -> send.apply("b@example.org"));
+        assertEquals(2,send.apply("a@example.org"));
+        assertThrows(ClientException.class, () -> send.apply("a@example.org"));
+        login("1");
+    }
+
     @AfterEach void close() {
         if (session != null) session.close();
         UserContext.removeUser();
@@ -191,6 +295,7 @@ class LifecycleMysqlIT {
         var all = service.generateTasksForConference(1L,"1");
         assertEquals(82, all.size());
         assertEquals("CONCLUDING",conference.selectById(1L).getCurrentState());
+        verifyToolApproval(members,tasks,service);
         var first = all.get(0).getTaskId();
         var second = all.get(1).getTaskId();
         db.update("INSERT INTO conf_task_dep(conference_id,from_task_id,to_task_id) VALUES(1,?,?)", first,second);

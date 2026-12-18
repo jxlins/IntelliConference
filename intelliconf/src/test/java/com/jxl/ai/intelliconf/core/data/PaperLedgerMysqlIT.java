@@ -52,7 +52,9 @@ class PaperLedgerMysqlIT {
         assertThrows(ClientException.class, () -> ledger.importRows(1L,"43",List.of(first),true));
         assertEquals(List.of(other), ledger.list(2L,"42"));
 
-        var runs = new ToolExecution(mock(ToolRegistry.class), db);
+        var registry = mock(ToolRegistry.class);
+        org.mockito.Mockito.when(registry.owner(1L)).thenReturn(true);
+        var runs = new ToolExecution(registry, db);
         var calls = new AtomicInteger();
         UserContext.setUser(UserInfoDTO.builder().userId("42").username("demo").build());
         try {

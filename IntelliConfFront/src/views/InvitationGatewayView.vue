@@ -7,7 +7,7 @@ import http from '../utils/http'
 import { executionHeaders } from '../tools/execution'
 import { getConferenceId } from '../router/navigation'
 
-interface ConferenceInfo { id: number; title: string; shortName: string }
+interface ConferenceInfo { organizer: boolean; id: number; title: string; shortName: string }
 interface InvitationConfig {
   conferenceId: number
   generatorConferenceId: number
@@ -65,6 +65,7 @@ async function load() {
     const conferenceResponse = await http.get(`/api/intelli-conf/v1/conference/${confKey.value}`)
     if (!isSuccess(conferenceResponse.data)) throw new Error(conferenceResponse.data?.message || '读取会议信息失败')
     conference.value = conferenceResponse.data.data
+    if (!conference.value?.organizer) return
     const response = await http.get(`/api/conferences/${conference.value!.id}/invitation-config`)
     if (!isSuccess(response.data)) throw new Error(response.data?.message || '读取邀请函配置失败')
     applyConfig(response.data.data)
@@ -106,7 +107,7 @@ async function testEligibility() {
   testing.value = true
   testResult.value = null
   try {
-    const response = await http.post(`/api/conferences/${conference.value.id}/invitation-config/test`, testForm)
+    const response = await http.post(`/api/conferences/${conference.value.id}/invitation-config/test`, testForm, { headers: executionHeaders(route.query) })
     if (!isSuccess(response.data)) throw new Error(response.data?.message || '测试失败')
     testResult.value = response.data.data
     if (response.data.data?.eligible) ElMessage.success('已找到录用论文')
@@ -163,7 +164,7 @@ onMounted(load)
 
     <section class="content-grid">
       <div class="main-column">
-        <article class="panel">
+        <article v-if="conference?.organizer" class="panel">
           <div class="panel-title"><div><h2>服务配置</h2><p>会议ID用于映射独立邀请函服务中的会议数据。</p></div><el-tag :type="config.enabled ? 'success' : 'info'">{{ config.enabled ? '官网已开放' : '官网未开放' }}</el-tag></div>
           <el-form label-position="top">
             <el-form-item label="邀请函服务会议ID"><el-input-number v-model="config.generatorConferenceId" :min="1" :step="1" /></el-form-item>
@@ -176,16 +177,16 @@ onMounted(load)
         </article>
 
         <article class="panel">
-          <div class="panel-title"><div><h2>连通性测试</h2><p>使用真实作者名和文章ID验证录用查询与PDF下载。</p></div></div>
+          <div class="panel-title"><div><h2>邀请资格核对</h2><p>使用作者名和文章 ID 核对本会议录用记录。</p></div></div>
           <div class="test-grid"><el-input v-model="testForm.authorName" placeholder="作者名" /><el-input v-model="testForm.paperId" placeholder="文章ID" /></div>
-          <div class="actions"><el-button :loading="testing" @click="testEligibility">测试录用查询</el-button><el-button type="primary" :loading="downloading" @click="testDownload">测试下载PDF</el-button></div>
+          <div class="actions"><el-button :loading="testing" @click="testEligibility">核对资格</el-button><el-button v-if="conference?.organizer" type="primary" :loading="downloading" @click="testDownload">测试下载PDF</el-button></div>
           <div v-if="testResult" class="test-result" :class="{ success: testResult.eligible }">
             <strong>{{ testResult.eligible ? '已录用' : '未找到匹配记录' }}</strong><span v-if="testResult.paperTitle">{{ testResult.paperTitle }}</span>
           </div>
         </article>
       </div>
 
-      <aside class="side-column">
+      <aside v-if="conference?.organizer" class="side-column">
         <article class="panel api-panel">
           <h2>官网API</h2>
           <p>官网请求必须携带 <code>X-Invitation-Key</code> 请求头。</p>

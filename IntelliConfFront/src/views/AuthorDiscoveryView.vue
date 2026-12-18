@@ -3,6 +3,7 @@ import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../utils/http'
+import { executionHeaders } from '../tools/execution'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 interface Candidate { id: string; authorName: string; email?: string; organization?: string; countryRegion?: string; overallScore: number; reviewStatus: string; sourceUrl?: string; representativePapers?: string }
@@ -10,6 +11,8 @@ interface Job { jobId: string; status: string; totalPapers: number; totalCandida
 const route = useRoute()
 const router = useRouter()
 const conferenceId = ref('')
+const owner = ref(false)
+const taskOptions = () => ({ headers: executionHeaders(route.query) })
 const title = ref('')
 const keywords = ref('')
 const target = ref(200)
@@ -39,13 +42,13 @@ function papers(value?: string): Array<{title: string; publicationYear?: number}
   try { return JSON.parse(value || '[]').slice(0, 5) } catch { return [] }
 }
 async function refreshRows() {
-  rows.value = data(await http.get('/api/conferences/' + conferenceId.value + '/potential-authors'))
+  rows.value = data(await http.get('/api/conferences/' + conferenceId.value + '/potential-authors', taskOptions()))
 }
 async function poll() {
   clearTimeout(timer)
   if (!job.value || disposed) return
   try {
-    job.value = data(await http.get('/api/author-discovery/jobs/' + job.value.jobId))
+    job.value = data(await http.get('/api/author-discovery/jobs/' + job.value.jobId, taskOptions()))
     await refreshRows()
     problem.value = ''
   } catch (e) { problem.value = errorText(e) }
@@ -58,9 +61,9 @@ async function start() {
   starting.value = true
   try {
     const payload = { topicKeywords: topics, yearFrom: yearFrom.value, yearTo: yearTo.value, maxAuthors: target.value, enableCrossref: true, enableEmailExtraction: true }
-    job.value = data(await http.post('/api/conferences/' + conferenceId.value + '/author-discovery/jobs', payload))
+    job.value = data(await http.post('/api/conferences/' + conferenceId.value + '/author-discovery/jobs', payload, taskOptions()))
     localStorage.setItem(storageKey.value, JSON.stringify({ jobId: job.value!.jobId, target: target.value }))
-    job.value = data(await http.post('/api/author-discovery/jobs/' + job.value!.jobId + '/start', payload))
+    job.value = data(await http.post('/api/author-discovery/jobs/' + job.value!.jobId + '/start', payload, taskOptions()))
     ElMessage.success('发现任务已提交，您可以离开页面，稍后回来查看结果')
   } catch (e) { problem.value = errorText(e) }
   finally { starting.value = false }
@@ -70,7 +73,7 @@ async function stop() {
   if (!job.value || cancelling.value) return
   cancelling.value = true
   try {
-    job.value = data(await http.post('/api/author-discovery/jobs/' + job.value.jobId + '/cancel'))
+    job.value = data(await http.post('/api/author-discovery/jobs/' + job.value.jobId + '/cancel', null, taskOptions()))
     ElMessage.success('已停止任务，已保存的结果会保留')
   } catch (e) { problem.value = errorText(e) }
   finally { cancelling.value = false }
@@ -78,7 +81,7 @@ async function stop() {
 }
 async function review(row: Candidate, action: string) {
   try {
-    data(await http.post('/api/potential-authors/' + row.id + '/' + action))
+    data(await http.post('/api/potential-authors/' + row.id + '/' + action, null, taskOptions()))
     await refreshRows()
     ElMessage.success(action === 'approve' ? '已加入潜在投稿者名单' : '已拒绝')
   } catch (e) { ElMessage.error(errorText(e)) }
@@ -87,6 +90,7 @@ onMounted(async () => {
   loading.value = true
   try {
     const conf = data(await http.get('/api/intelli-conf/v1/conference/' + encodeURIComponent(String(route.query.confId || ''))))
+    owner.value = !!conf.organizer
     conferenceId.value = String(conf.id)
     title.value = conf.title
     keywords.value = /education|教育/i.test(conf.title) && /intelligen|智能/i.test(conf.title)
@@ -97,10 +101,10 @@ onMounted(async () => {
       try {
         const value = JSON.parse(saved)
         target.value = value.target || 200
-        job.value = data(await http.get('/api/author-discovery/jobs/' + value.jobId))
+        job.value = data(await http.get('/api/author-discovery/jobs/' + value.jobId, taskOptions()))
       } catch { localStorage.removeItem(storageKey.value) }
     }
-    const latest = data(await http.get('/api/conferences/' + conferenceId.value + '/author-discovery/latest'))
+    const latest = data(await http.get('/api/conferences/' + conferenceId.value + '/author-discovery/latest', taskOptions()))
     if (latest) job.value = latest
     await refreshRows()
     if (busy.value) await poll()
@@ -156,7 +160,7 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
         <el-table-column prop="countryRegion" label="地区" width="80" />
         <el-table-column label="综合分" width="85"><template #default="{row}">{{ Math.round(row.overallScore * 100) }}%</template></el-table-column>
         <el-table-column label="证据来源" width="100"><template #default="{row}"><a v-if="safeLink(row.sourceUrl)" :href="safeLink(row.sourceUrl)" target="_blank" rel="noopener noreferrer">查看来源</a></template></el-table-column>
-        <el-table-column label="操作" width="160"><template #default="{row}"><template v-if="row.reviewStatus === 'PENDING'"><el-button link type="primary" @click="review(row, 'approve')">通过</el-button><el-button link type="danger" @click="review(row, 'reject')">拒绝</el-button></template><span v-else>{{ row.reviewStatus === 'APPROVED' ? '已通过' : '已拒绝' }}</span></template></el-table-column>
+        <el-table-column v-if="owner" label="操作" width="160"><template #default="{row}"><template v-if="row.reviewStatus === 'PENDING'"><el-button link type="primary" @click="review(row, 'approve')">通过</el-button><el-button link type="danger" @click="review(row, 'reject')">拒绝</el-button></template><span v-else>{{ row.reviewStatus === 'APPROVED' ? '已通过' : '已拒绝' }}</span></template></el-table-column>
       </el-table>
     </section>
   </main>

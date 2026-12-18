@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Download, Picture, UploadFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../utils/http'
 import { executionHeaders } from '../tools/execution'
-import { resolveConferenceId } from '../core/conference'
+import ToolApproval from '../tools/ToolApproval.vue'
+import { resolveConference, resolveConferenceId } from '../core/conference'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 type PageMode = 'last' | 'all' | 'number'
@@ -14,6 +15,17 @@ type Position = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'cen
 const router = useRouter()
 const route = useRoute()
 const confId = computed(() => getConferenceId(route.query))
+const approval = ref<InstanceType<typeof ToolApproval>>()
+const assignedConference = ref<number>()
+const ready = ref(false)
+const requesting = computed(() => !!assignedConference.value && !approval.value?.approved)
+onMounted(async () => {
+  try {
+    const info = await resolveConference(confId.value)
+    if (!info.access?.owner) assignedConference.value = info.id
+    ready.value = true
+  } catch { ElMessage.error('无法读取会议权限') }
+})
 const pdfFile = ref<File | null>(null)
 const customSealFile = ref<File | null>(null)
 const previewUrl = ref('')
@@ -33,7 +45,7 @@ const form = reactive({
 })
 
 const canStamp = computed(() => Boolean(
-  pdfFile.value && (customSealFile.value || form.name.trim()) && !stamping.value,
+  ready.value && pdfFile.value && (customSealFile.value || form.name.trim()) && !stamping.value,
 ))
 
 function revokePreview() {
@@ -167,20 +179,26 @@ async function stampPdf() {
     appendOptions(data)
     const confirmed = await ElMessageBox.confirm(
       `文件：${pdfFile.value.name}，印章：${customSealFile.value?.name || form.name}`,
-      '核对用印材料', { confirmButtonText: '确认盖章', cancelButtonText: '返回修改' },
+      '核对用印材料', { confirmButtonText: requesting.value ? '提交申请' : '确认盖章', cancelButtonText: '返回修改' },
     ).catch(() => false)
     if (!confirmed) return
     const response = await http.post('/api/intelli-conf/v1/electronic-seal/stamp', data, {
-      headers: executionHeaders(route.query),
+      headers: approval.value?.headers() ?? executionHeaders(route.query),
       responseType: 'blob',
       timeout: 120000,
     })
+    if (response.status === 202) {
+      await approval.value?.refresh()
+      ElMessage.success('用印申请已提交，尚未生成文件')
+      return
+    }
     const contentType = String(response.headers['content-type'] || '')
     if (!contentType.includes('application/pdf')) {
       throw new Error(await messageFromBlob(response.data, '生成盖章 PDF 失败'))
     }
     const baseName = pdfFile.value.name.replace(/\.pdf$/i, '')
     downloadBlob(response.data, `${baseName}-盖章.pdf`)
+    await approval.value?.refresh()
     ElMessage.success('盖章完成，文件已下载')
   } catch (error: any) {
     const message = error.response?.data instanceof Blob
@@ -227,7 +245,7 @@ onBeforeUnmount(revokePreview)
           </el-form-item>
 
           <div class="button-row">
-            <el-button :icon="Picture" :loading="previewLoading" @click="previewSeal">预览印章</el-button>
+            <el-button v-if="ready && !assignedConference" :icon="Picture" :loading="previewLoading" @click="previewSeal">预览印章</el-button>
             <label class="file-button">
               <input type="file" accept="image/png,.png" @change="chooseCustomSeal" />
               上传自定义印章
@@ -286,10 +304,11 @@ onBeforeUnmount(revokePreview)
           </el-form-item>
         </el-form>
 
+        <ToolApproval v-if="assignedConference" ref="approval" :conference-id="assignedConference" code="SEAL" />
         <div class="action-bar">
           <div><strong>输出 PDF</strong><span>文件仅在本次请求中处理，不保存到服务器。</span></div>
           <el-button :icon="Download" type="primary" size="large" :disabled="!canStamp" :loading="stamping" @click="stampPdf">
-            生成盖章 PDF
+            {{ requesting ? '提交用印申请' : '生成盖章 PDF' }}
           </el-button>
         </div>
       </section>

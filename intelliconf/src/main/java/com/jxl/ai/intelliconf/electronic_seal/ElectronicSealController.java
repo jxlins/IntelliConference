@@ -59,7 +59,7 @@ public class ElectronicSealController {
             @RequestParam(value = "y", required = false) Float y,
             @RequestParam(value = "size", defaultValue = "120") Float size,
             @RequestParam(value = "opacity", defaultValue = "0.82") Float opacity) {
-        tools.requireEnabled(conferenceId, "SEAL");
+        tools.open(conferenceId,com.jxl.ai.intelliconf.common.biz.user.UserContext.getUserId(),ToolExecution.taskId(http),"SEAL");
         validateUpload(file);
         if (file.getSize() > ElectronicSealService.MAX_PDF_BYTES) {
             throw new ClientException("PDF 文件不能超过 25 MB");
@@ -73,10 +73,12 @@ public class ElectronicSealController {
             byte[] pdf = file.getBytes();
             byte[] seal = sealImage == null || sealImage.isEmpty() ? null : sealImage.getBytes();
             var options = new ElectronicSealOptions(name, centerText, page, position, x, y, size, opacity);
-            byte[] result = execution.execute(conferenceId, ToolExecution.taskId(http), "SEAL",
-                    http.getHeader("X-Request-Id"), ToolExecution.digest(pdf, seal, name, centerText, page, position, x, y, size, opacity),
+            byte[] result = execution.controlled(http,conferenceId,"SEAL",
+                    ToolExecution.digest(pdf, seal, name, centerText, page, position, x, y, size, opacity),
+                    "PDF "+pdf.length+" 字节，"+(seal == null ? "生成印章" : "自定义印章"),
                     () -> electronicSealService.stampPdf(pdf, seal, options),
                     output -> new ToolExecution.Outcome("SUCCESS", "已生成 PDF，文件标识 " + ToolExecution.digest(output)));
+            if (result == null) return ResponseEntity.accepted().build();
             return ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
                     .contentType(MediaType.APPLICATION_PDF)

@@ -61,11 +61,13 @@ public class InvitationController {
     }
 
     @PostMapping("/api/conferences/{conferenceId}/invitation-config/test")
-    public Result<InvitationEligibilityRespDTO> test(@PathVariable Long conferenceId,
+    public Result<InvitationEligibilityRespDTO> test(HttpServletRequest http, @PathVariable Long conferenceId,
                                                       @Valid @RequestBody InvitationLookupReqDTO request) {
-        tools.requireEnabled(conferenceId, "INVITATION");
-        conferencePermissionService.requireAtLeastRole(conferenceId, ConferenceRole.OPERATOR);
-        return Results.success(invitationGatewayService.testEligibility(conferenceId, request));
+        return Results.success(execution.execute(conferenceId, ToolExecution.taskId(http), "INVITATION",
+                http.getHeader("X-Request-Id"), ToolExecution.digest(request.getAuthorName(),request.getPaperId()),
+                () -> invitationGatewayService.testEligibility(conferenceId, request),
+                result -> new ToolExecution.Outcome("SUCCESS",Boolean.TRUE.equals(result.getEligible())
+                        ? "邀请资格核对通过" : "邀请资格未匹配")));
     }
 
     @PostMapping("/api/public/invitations/{conferenceId}/eligibility")

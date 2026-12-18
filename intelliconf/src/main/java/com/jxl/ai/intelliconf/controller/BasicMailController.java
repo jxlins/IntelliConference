@@ -11,8 +11,6 @@ import com.jxl.ai.intelliconf.dto.req.BasicMailSendReqDTO;
 import com.jxl.ai.intelliconf.dto.resp.BasicMailSendRespDTO;
 import com.jxl.ai.intelliconf.dto.resp.ContactDTO;
 import com.jxl.ai.intelliconf.service.BasicMailSendService;
-import com.jxl.ai.intelliconf.enums.ConferenceRole;
-import com.jxl.ai.intelliconf.service.ConferencePermissionService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.util.CollectionUtils;
 import org.springframework.util.StringUtils;
@@ -30,7 +28,6 @@ public class BasicMailController {
     private final ToolRegistry tools;
     private final ToolExecution execution;
     private final BasicMailSendService basicMailSendService;
-    private final ConferencePermissionService conferencePermissionService;
 
     @PostMapping("/api/mail/basic-send")
     public Result<BasicMailSendRespDTO> sendBasicMail(HttpServletRequest http, @RequestBody BasicMailSendReqDTO reqDTO) {
@@ -50,8 +47,7 @@ public class BasicMailController {
             throw new ClientException("请选择至少一个发送对象");
         }
 
-        tools.requireEnabled(reqDTO.getConfId(), "MAIL");
-        conferencePermissionService.requireAtLeastRole(reqDTO.getConfId(), ConferenceRole.OPERATOR);
+        tools.open(reqDTO.getConfId(), com.jxl.ai.intelliconf.common.biz.user.UserContext.getUserId(), ToolExecution.taskId(http), "MAIL");
 
         List<ContactDTO> recipients = reqDTO.getRecipients().stream()
                 .filter(item -> item != null && StringUtils.hasText(item.getEmail()))
@@ -62,8 +58,12 @@ public class BasicMailController {
             throw new ClientException("收件人邮箱不能为空");
         }
 
-        BasicMailSendRespDTO result = execution.execute(reqDTO.getConfId(), ToolExecution.taskId(http), "MAIL",
-                http.getHeader("X-Request-Id"), ToolExecution.digest(reqDTO.getSubject(), reqDTO.getContentBody(), recipients),
+        var inputs = new java.util.ArrayList<String>();
+        inputs.add(reqDTO.getSubject());
+        inputs.add(reqDTO.getContentBody());
+        recipients.forEach(r -> { inputs.add(r.getName()); inputs.add(r.getEmail()); });
+        BasicMailSendRespDTO result = execution.controlled(http,reqDTO.getConfId(),"MAIL",
+                ToolExecution.digest(inputs.toArray()),"收件人 "+recipients.size()+" 位",
                 () -> basicMailSendService.sendBatch(
                 reqDTO.getConfId(),
                 null,

@@ -16,9 +16,11 @@ import java.util.stream.Collectors;
 
 @Service
 public class ToolRegistry {
+    private static final Set<String> ASSIGNED = Set.of("DISCOVERY","MAIL","SEAL","INVITATION");
+
     public record Tool(String code, String name, String route, Set<String> stages, Set<String> types,
                        Set<String> taskCodes, String input, String output) {
-        public String getPermission() { return "ORGANIZER"; }
+        public String getPermission() { return ASSIGNED.contains(code) ? "ORGANIZER_OR_ASSIGNEE" : "ORGANIZER"; }
         public String getMode() { return "ASSISTED"; }
 
         boolean matches(ConfTaskDO task) {
@@ -43,9 +45,9 @@ public class ToolRegistry {
                     Set.of("CONFERENCE_DAYS","POST_CONFERENCE"), Set.of(),
                     Set.of("ACTUAL_PRESENTATIONS","ISSUE_CERTIFICATES","PUBLISH_PROCEEDINGS","ARCHIVE_CONFERENCE_MATERIALS"),
                     "签到和主持人确认记录","参会与报告候选、出版例外清单"),
-            new Tool("INVITATION", "官网邀请函接口", "InvitationGateway",
+            new Tool("INVITATION", "邀请函与资格核对", "InvitationGateway",
                     Set.of("CONFERENCE_PREPARATION", "REGISTRATION"), Set.of(),
-                    Set.of("PROCESS_VISA_INVITATION_LETTERS"), "会议及邀请函服务配置", "官网接口配置与资格查询"),
+                    Set.of("PROCESS_VISA_INVITATION_LETTERS"), "作者和文章编号", "资格查询，创建者可配置官网接口"),
             new Tool("SEAL", "电子印章", "ElectronicSeal",
                     Set.of("REGISTRATION", "CONFERENCE_PREPARATION", "POST_CONFERENCE"),
                     Set.of("DOCUMENT"), Set.of("ISSUE_CERTIFICATES"), "PDF、印章和位置", "盖章 PDF"),
@@ -74,7 +76,8 @@ public class ToolRegistry {
 
     public List<Tool> available(Long conferenceId, String actor, Long taskId) {
         members.requireMember(conferenceId, actor);
-        if (!members.isOrganizer(conferenceId, actor)) return List.of();
+        boolean owner = members.isOrganizer(conferenceId, actor);
+        if ((!owner && taskId == null) || tasks.toolConferenceOpen(conferenceId) != 1) return List.of();
         var enabled = CATALOG.stream().filter(tool -> !disabled.contains(tool.code()));
         if (taskId == null) return enabled.toList();
         ConfTaskDO task = tasks.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
@@ -82,8 +85,18 @@ public class ToolRegistry {
         if (task == null || !conferenceId.equals(task.getConferenceId()) || !taskId.equals(task.getId())) {
             throw new ClientException("会议任务不存在");
         }
-        if (Set.of("COMPLETED","CANCELLED","PENDING_REVIEW").contains(task.getTaskStatus())) return List.of();
+        if (task.getTaskStatus() == null || !Set.of("NOT_STARTED","IN_PROGRESS","REJECTED").contains(task.getTaskStatus())) return List.of();
+        if (!owner) {
+            if (task.getPrincipalUserId() == null || !task.getPrincipalUserId().toString().equals(actor)
+                    || (task.getPrincipalRole() != null && !task.getPrincipalRole().isBlank()
+                        && !members.hasRole(conferenceId,actor,task.getPrincipalRole()))) return List.of();
+            enabled = enabled.filter(tool -> ASSIGNED.contains(tool.code()));
+        }
         return enabled.filter(tool -> tool.matches(task)).toList();
+    }
+
+    public boolean owner(Long conferenceId) {
+        return members.isOrganizer(conferenceId, UserContext.getUserId());
     }
 
     public void requireEnabled(Long conferenceId, String code) {
