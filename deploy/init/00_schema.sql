@@ -415,6 +415,7 @@ CREATE TABLE conf_member_role (
 
     is_primary TINYINT NOT NULL DEFAULT 0 COMMENT '是否该角色主要负责人：1是，0否',
 
+    staff_delegated TINYINT NOT NULL DEFAULT 0 COMMENT '创建者委托的秘书管理权限',
     member_status VARCHAR(50) NOT NULL DEFAULT 'ACTIVE' COMMENT '成员状态：ACTIVE有效，INACTIVE停用，REMOVED移除',
 
     joined_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '加入时间',

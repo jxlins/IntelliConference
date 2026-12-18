@@ -29,7 +29,7 @@ public class PlanService {
     private void access(long id, String actor, boolean lock) {
         var state = db.queryForList("SELECT COALESCE(current_state,'') FROM conferences WHERE id=? AND del_flag=0"
                 + (lock ? " FOR UPDATE" : ""),String.class,id);
-        members.requireOrganizer(id,actor);
+        members.requireStaffManager(id,actor);
         if (state.isEmpty() || "ARCHIVED".equals(state.get(0))) throw new ClientException("会议不存在或已归档");
     }
 

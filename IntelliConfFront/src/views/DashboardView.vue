@@ -19,6 +19,7 @@ interface ConferenceInfo {
   createUser?: string
   meetingZone?: string
   organizer?: boolean
+  staffManager?: boolean
   dataAccess?: import('../core/conference').DataAccess
   currentUserId?: number
 }
@@ -201,7 +202,8 @@ const oldestOverdueTask = computed(() => tasks.value.filter(isOverdue)
   .slice().sort((a, b) => timestamp(a.plannedEndTime) - timestamp(b.plannedEndTime))[0] || null)
 const assigneeOptions = computed(() => Array.from(new Map(tasks.value.filter(t => t.principalUserId)
   .map(t => [String(t.principalUserId), { value: String(t.principalUserId), label: t.principalName || '未命名负责人' }])).values()))
-const canAssignFromList = computed(() => conferenceInfo.value?.organizer === true)
+const canAssignFromList = computed(() => conferenceInfo.value?.staffManager === true
+  && conferenceInfo.value.currentState !== 'ARCHIVED')
 const visibleTasks = computed(() => tasks.value.filter(t => {
   if (selectedStageId.value != null && t.stageId !== selectedStageId.value) return false
   if (assigneeFilter.value === 'UNASSIGNED' ? !!t.principalUserId
@@ -423,6 +425,7 @@ async function openTaskDetail(task: TaskInfo) {
 }
 
 async function loadTaskAttachments() {
+  if (!canExecute.value && !activeTask.value?.canReview) return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
   const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/attachments`)
   taskAttachments.value = response.data.data || []
@@ -627,7 +630,10 @@ async function reviewCurrentTask(approve: boolean) {
   } finally { completingTask.value = false }
 }
 
+const canExecute = computed(() => !!conferenceInfo.value?.organizer || (!!activeTask.value?.principalUserId
+  && activeTask.value.principalUserId === conferenceInfo.value?.currentUserId))
 const canCompleteTask = computed(() => {
+  if (!canExecute.value) return false
   if (!activeTask.value) return false
   if (pendingReview.value || mailTask.value || timestamp(activeTask.value.plannedStartTime) > now.value) return false
   if (activeTask.value.requiresSubmission && !completionDesc.value.trim()) return false
@@ -871,7 +877,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
             核对会务台账
           </el-button>
-          <el-button v-if="canAssignFromList && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+          <el-button v-if="conferenceInfo?.organizer && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
@@ -903,7 +909,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <div v-if="activeTask.completionType === 'FILE_UPLOAD' || taskSystemCheck?.evidenceRequired" class="drawer-block">
             <div class="block-head">
               <h3>任务附件</h3>
-              <el-upload v-if="isOpen(activeTask) && !pendingReview" :http-request="uploadTaskAttachment" :show-file-list="false">
+              <el-upload v-if="canExecute && isOpen(activeTask) && !pendingReview" :http-request="uploadTaskAttachment" :show-file-list="false">
                 <el-button type="primary" :loading="attachmentLoading">上传文件</el-button>
               </el-upload>
             </div>
@@ -976,12 +982,12 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           </div>
           <div class="drawer-actions">
             <el-button @click="taskDrawerVisible = false">关闭</el-button>
-            <el-button v-if="canAssignFromList && activeTask.isCore === 0 && isOpen(activeTask) && !pendingReview" @click="waiveTask">不适用</el-button>
+            <el-button v-if="conferenceInfo?.organizer && activeTask.isCore === 0 && isOpen(activeTask) && !pendingReview" @click="waiveTask">不适用</el-button>
             <template v-if="pendingReview && activeTask.canReview">
               <el-button type="danger" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(false)">退回</el-button>
               <el-button type="success" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(true)">审核通过</el-button>
             </template>
-            <el-button v-else-if="!pendingReview && !mailTask && isOpen(activeTask)" type="success" :disabled="!canCompleteTask" :loading="completingTask" @click="completeCurrentTask">
+            <el-button v-else-if="canExecute && !pendingReview && !mailTask && isOpen(activeTask)" type="success" :disabled="!canCompleteTask" :loading="completingTask" @click="completeCurrentTask">
               {{ activeTask.requiresSubmission ? '提交审核' : '标记为已完成' }}
             </el-button>
           </div>

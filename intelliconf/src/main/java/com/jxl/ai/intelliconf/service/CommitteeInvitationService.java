@@ -19,6 +19,8 @@ public interface CommitteeInvitationService {
 
     List<CommitteeInvitationRespDTO> listInvitations(Long conferenceId, Long sourceTaskId, String invitationStatus, String roleCode, String currentUserId);
 
+    void setDelegation(Long conferenceId, Long invitationId, boolean enabled, String currentUserId);
+
     void cancelInvitation(Long conferenceId, Long invitationId, String currentUserId);
 
     void deleteInvitationAndMember(Long conferenceId, Long invitationId, String currentUserId);

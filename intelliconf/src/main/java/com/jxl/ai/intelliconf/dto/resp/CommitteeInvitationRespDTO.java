@@ -11,6 +11,7 @@ import java.util.Date;
 public class CommitteeInvitationRespDTO {
 
     private Long invitationId;
+    private boolean delegated;
     private Long sourceTaskId;
     private Long roleDefId;
     private String inviteeName;

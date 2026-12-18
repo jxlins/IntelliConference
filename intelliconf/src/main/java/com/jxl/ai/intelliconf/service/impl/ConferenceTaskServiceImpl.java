@@ -238,7 +238,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     @Override
     public List<TaskAssigneeCandidateRespDTO> listTaskAssigneeCandidates(Long conferenceId, Long taskId, String currentUserId) {
-        requireConferenceForGeneratedTasks(conferenceId);
+        requireStaffManagement(conferenceId,currentUserId);
         ConfTaskDO task = requireGeneratedTask(conferenceId, taskId);
         if (!assignable(task)) return List.of();
         var counts = conferenceTaskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
@@ -286,7 +286,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     @Override
     @Transactional
     public void assignTask(Long conferenceId, Long taskId, String currentUserId, TaskAssignReqDTO request) {
-        requireConferenceForGeneratedTasks(conferenceId);
+        requireStaffManagement(conferenceId,currentUserId);
         if (request == null || request.getAssigneeUserId() == null) {
             throw new ClientException("Assignee user id is required");
         }
@@ -599,7 +599,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     @Override
     public void applyPlannedTasks(Long id, String actor, List<com.jxl.ai.intelliconf.core.workflow.OrganizerPlan.Item> items) {
-        requireConferenceForGeneratedTasks(id);
+        requireStaffManagement(id,actor);
         var stages = buildStageMap(loadConferenceStages(id));
         Date now = new Date();
         Long user = parseLongSafely(actor);
@@ -711,6 +711,12 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                         .thenComparing(ConfTaskDO::getId))
                 .map(this::toGeneratedTaskResp)
                 .toList();
+    }
+
+    private void requireStaffManagement(Long conferenceId, String actor) {
+        var conference = requireConferenceTaskViewPermission(conferenceId, actor);
+        memberRoleService.requireStaffManager(conferenceId, actor);
+        if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("会议已归档");
     }
 
     private ConferenceDO requireConferenceForGeneratedTasks(Long conferenceId) {
@@ -935,7 +941,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     }
 
     private void validateGeneratedTaskViewPermission(Long conferenceId, ConfTaskDO task, String currentUserId) {
-        if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
+        if (memberRoleService.canManageStaff(conferenceId, currentUserId)) {
             return;
         }
         Long currentUserIdValue = parseLongSafely(currentUserId);
@@ -1275,7 +1281,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     private List<ConferenceTaskRespDTO> filterGeneratedTasksByVisibility(Long conferenceId,
                                                                          String currentUserId,
                                                                          List<ConferenceTaskRespDTO> tasks) {
-        if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
+        if (memberRoleService.canManageStaff(conferenceId, currentUserId)) {
             return tasks;
         }
         Long currentUserIdValue = parseLongSafely(currentUserId);

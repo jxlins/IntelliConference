@@ -10,6 +10,7 @@ import java.util.Date;
  */
 @Data
 public class ConferencePageRespDTO {
+    private boolean organizer;
 
     /**
      * 会议全称

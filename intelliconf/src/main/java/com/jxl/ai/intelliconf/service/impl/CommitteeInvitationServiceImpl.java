@@ -64,7 +64,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
 
     @Override
     public List<CommitteeRoleRespDTO> listCommitteeRoles(Long conferenceId, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
+        requireManager(conferenceId, currentUserId);
         return roleDefMapper.selectList(Wrappers.lambdaQuery(ConfCommitteeRoleDefDO.class)
                         .eq(ConfCommitteeRoleDefDO::getStatus, 1)
                         .orderByAsc(ConfCommitteeRoleDefDO::getSortOrder)
@@ -77,14 +77,15 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
     @Override
     @Transactional
     public CommitteeInvitationRespDTO saveInvitation(Long conferenceId, CommitteeInvitationSaveReqDTO request, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
-        requireConference(conferenceId);
+        requireWritable(conferenceId);
+        memberRoleService.requireStaffManager(conferenceId,currentUserId);
         ConfTaskDO task = requireCommitteeTask(conferenceId, request.getSourceTaskId());
         ConfCommitteeRoleDefDO roleDef = requireRoleDef(request.getRoleDefId());
         String email = normalizeEmail(request.getInviteeEmail());
         if (!StringUtils.hasText(email)) {
             throw new ClientException("Invitee email is required");
         }
+        checkPosition(conferenceId,currentUserId,roleDef.getRoleCode(),email);
         Date expiredAt = daysFromNow(14);
         ConfMemberInvitationDO existing = invitationMapper.selectOne(Wrappers.lambdaQuery(ConfMemberInvitationDO.class)
                 .eq(ConfMemberInvitationDO::getConferenceId, conferenceId)
@@ -142,9 +143,10 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
     @Override
     @Transactional
     public CommitteeInvitationRespDTO sendInvitation(Long conferenceId, Long invitationId, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
-        ConferenceDO conference = requireConference(conferenceId);
+        ConferenceDO conference = requireWritable(conferenceId);
+        memberRoleService.requireStaffManager(conferenceId,currentUserId);
         ConfMemberInvitationDO invitation = requireInvitation(conferenceId, invitationId);
+        checkPosition(conferenceId,currentUserId,invitation.getRoleCode(),invitation.getInviteeEmail());
         if (!Set.of("DRAFT", "SENT", "EXPIRED").contains(invitation.getInvitationStatus())) {
             throw new ClientException("Current invitation status does not allow sending");
         }
@@ -163,7 +165,13 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
 
     @Override
     public List<CommitteeInvitationRespDTO> listInvitations(Long conferenceId, Long sourceTaskId, String invitationStatus, String roleCode, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
+        requireManager(conferenceId, currentUserId);
+        var delegated = memberRoleMapper.selectList(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
+                .eq(ConfMemberRoleDO::getConferenceId,conferenceId)
+                .eq(ConfMemberRoleDO::getMemberStatus,"ACTIVE")
+                .eq(ConfMemberRoleDO::getRoleCode,"SECRETARY")
+                .eq(ConfMemberRoleDO::getStaffDelegated,1))
+                .stream().map(ConfMemberRoleDO::getSourceInvitationId).collect(java.util.stream.Collectors.toSet());
         return invitationMapper.selectList(Wrappers.lambdaQuery(ConfMemberInvitationDO.class)
                         .eq(ConfMemberInvitationDO::getConferenceId, conferenceId)
                         .eq(sourceTaskId != null, ConfMemberInvitationDO::getSourceTaskId, sourceTaskId)
@@ -172,15 +180,21 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
                         .orderByDesc(ConfMemberInvitationDO::getUpdatedAt)
                         .orderByDesc(ConfMemberInvitationDO::getId))
                 .stream()
-                .map(this::toInvitationResp)
+                .map(item -> {
+                    var response = toInvitationResp(item);
+                    response.setDelegated(delegated.contains(item.getId()));
+                    return response;
+                })
                 .toList();
     }
 
     @Override
     @Transactional
     public void cancelInvitation(Long conferenceId, Long invitationId, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
+        requireWritable(conferenceId);
+        memberRoleService.requireStaffManager(conferenceId,currentUserId);
         ConfMemberInvitationDO invitation = requireInvitation(conferenceId, invitationId);
+        checkPosition(conferenceId,currentUserId,invitation.getRoleCode(),invitation.getInviteeEmail());
         if (!Set.of("DRAFT", "SENT", "EXPIRED").contains(invitation.getInvitationStatus())) {
             throw new ClientException("Current invitation status does not allow cancellation");
         }
@@ -193,9 +207,16 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
     @Override
     @Transactional
     public void deleteInvitationAndMember(Long conferenceId, Long invitationId, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
+        requireWritable(conferenceId);
+        memberRoleService.requireStaffManager(conferenceId,currentUserId);
         ConfMemberInvitationDO invitation = requireInvitation(conferenceId, invitationId);
-        if (invitation.getAcceptedUserId() != null) {
+        checkPosition(conferenceId,currentUserId,invitation.getRoleCode(),invitation.getInviteeEmail());
+        if (!memberRoleService.isOrganizer(conferenceId,currentUserId)
+                && invitation.getAcceptedUserId() != null
+                && invitation.getAcceptedUserId().equals(parseLongSafely(currentUserId))) {
+            throw new ClientException("请由创建者调整自己的岗位");
+        }
+        if ("ACCEPTED".equals(invitation.getInvitationStatus()) && invitation.getAcceptedUserId() != null) {
             var roles = memberRoleMapper.selectList(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
                     .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
                     .eq(ConfMemberRoleDO::getRoleCode, invitation.getRoleCode())
@@ -224,12 +245,16 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
             memberRoleMapper.update(null, Wrappers.lambdaUpdate(ConfMemberRoleDO.class)
                     .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
                     .eq(ConfMemberRoleDO::getSourceInvitationId, invitationId)
+                    .set(ConfMemberRoleDO::getStaffDelegated, 0)
                     .set(ConfMemberRoleDO::getMemberStatus, "REMOVED")
                     .set(ConfMemberRoleDO::getUpdatedAt, new Date()));
             invitation.setInvitationStatus("CANCELLED");
             invitation.setUpdatedAt(new Date());
             invitationMapper.updateById(invitation);
             return;
+        }
+        if (!memberRoleService.isOrganizer(conferenceId,currentUserId)) {
+            throw new ClientException("请使用撤销邀请，保留历史记录");
         }
         invitationMapper.deleteById(invitationId);
     }
@@ -253,7 +278,6 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
         if (expired && Set.of("SENT", "DRAFT").contains(invitation.getInvitationStatus())) {
             invitation.setInvitationStatus("EXPIRED");
             invitation.setUpdatedAt(new Date());
-            invitationMapper.updateById(invitation);
         }
         return toTokenResp(conference, invitation, expired);
     }
@@ -316,6 +340,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
             existingRole.setMemberEmail(currentUser.getEmail());
             existingRole.setAffiliation(invitation.getInviteeAffiliation());
             existingRole.setMemberStatus(ConferenceTaskConstant.MEMBER_STATUS_ACTIVE);
+            existingRole.setStaffDelegated(0);
             existingRole.setJoinedAt(now);
             existingRole.setUpdatedAt(now);
             memberRoleMapper.updateById(existingRole);
@@ -346,7 +371,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
 
     @Override
     public CommitteeSetupSummaryRespDTO getCommitteeSetupSummary(Long conferenceId, String currentUserId) {
-        requireOrganizer(conferenceId, currentUserId);
+        requireManager(conferenceId, currentUserId);
         List<ConfCommitteeRoleDefDO> requiredRoles = roleDefMapper.selectList(Wrappers.lambdaQuery(ConfCommitteeRoleDefDO.class)
                 .eq(ConfCommitteeRoleDefDO::getStatus, 1)
                 .eq(ConfCommitteeRoleDefDO::getIsRequired, 1)
@@ -382,9 +407,46 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
                 .build();
     }
 
-    private void requireOrganizer(Long conferenceId, String currentUserId) {
-        requireConference(conferenceId);
+    @Override
+    @Transactional
+    public void setDelegation(Long conferenceId, Long invitationId, boolean enabled, String currentUserId) {
         memberRoleService.requireOrganizer(conferenceId, currentUserId);
+        requireWritable(conferenceId);
+        var invitation = requireInvitation(conferenceId, invitationId);
+        if (!"SECRETARY".equals(invitation.getRoleCode()) || !"ACCEPTED".equals(invitation.getInvitationStatus())
+                || invitation.getAcceptedUserId() == null) throw new ClientException("只能委托已接受邀请的会议秘书");
+        int changed = memberRoleMapper.update(null, Wrappers.lambdaUpdate(ConfMemberRoleDO.class)
+                .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
+                .eq(ConfMemberRoleDO::getSourceInvitationId, invitationId)
+                .eq(ConfMemberRoleDO::getUserId, invitation.getAcceptedUserId())
+                .eq(ConfMemberRoleDO::getRoleCode, "SECRETARY")
+                .eq(ConfMemberRoleDO::getMemberStatus, "ACTIVE")
+                .set(ConfMemberRoleDO::getStaffDelegated, enabled ? 1 : 0)
+                .set(ConfMemberRoleDO::getUpdatedAt, new Date()));
+        if (changed != 1) throw new ClientException("秘书岗位已变更，请刷新名单");
+    }
+
+    private void requireManager(Long conferenceId, String actor) {
+        requireConference(conferenceId);
+        memberRoleService.requireStaffManager(conferenceId, actor);
+    }
+
+    private ConferenceDO requireWritable(Long id) {
+        var conference = conferenceMapper.selectOne(Wrappers.lambdaQuery(ConferenceDO.class)
+                .eq(ConferenceDO::getId,id).eq(ConferenceDO::getDelFlag,0).last("for update"));
+        if (conference == null || "ARCHIVED".equals(conference.getCurrentState())) {
+            throw new ClientException("会议不存在或已归档");
+        }
+        return conference;
+    }
+
+    private void checkPosition(Long id, String actor, String role, String email) {
+        if (Set.of("SECRETARY","GENERAL_CHAIR","ORGANIZER").contains(role)) {
+            memberRoleService.requireOrganizer(id,actor);
+        } else if (!memberRoleService.isOrganizer(id,actor)
+                && normalizeEmail(email).equals(normalizeEmail(requireCurrentUser(actor).getEmail()))) {
+            throw new ClientException("不能调整自己的岗位，请联系创建者");
+        }
     }
 
     private ConferenceDO requireConference(Long conferenceId) {
@@ -427,7 +489,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
         ConfMemberInvitationDO invitation = invitationMapper.selectOne(Wrappers.lambdaQuery(ConfMemberInvitationDO.class)
                 .eq(ConfMemberInvitationDO::getId, invitationId)
                 .eq(ConfMemberInvitationDO::getConferenceId, conferenceId)
-                .last("limit 1"));
+                .last("limit 1 for update"));
         if (invitation == null) {
             throw new ClientException("Invitation not found");
         }
@@ -444,6 +506,9 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
         if (invitation == null) {
             throw new ClientException("Invitation not found");
         }
+        requireWritable(invitation.getConferenceId());
+        invitation = requireInvitation(invitation.getConferenceId(),invitation.getId());
+        if (!token.equals(invitation.getInvitationToken())) throw new ClientException("邀请链接已失效");
         if ("CANCELLED".equals(invitation.getInvitationStatus())) {
             throw new ClientException("Invitation has been cancelled");
         }

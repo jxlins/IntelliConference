@@ -48,6 +48,23 @@ public class ConferenceMemberRoleServiceImpl implements ConferenceMemberRoleServ
     }
 
     @Override
+    public boolean canManageStaff(Long conferenceId, String userId) {
+        if (isOrganizer(conferenceId, userId)) return true;
+        Long id = parseLongSafely(userId);
+        return id != null && memberRoleMapper.exists(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
+                .eq(ConfMemberRoleDO::getConferenceId, conferenceId)
+                .eq(ConfMemberRoleDO::getUserId, id)
+                .eq(ConfMemberRoleDO::getRoleCode, "SECRETARY")
+                .eq(ConfMemberRoleDO::getMemberStatus, "ACTIVE")
+                .eq(ConfMemberRoleDO::getStaffDelegated, 1));
+    }
+
+    @Override
+    public void requireStaffManager(Long conferenceId, String userId) {
+        if (!canManageStaff(conferenceId, userId)) throw new ClientException("仅限会议创建者或受委托的会议秘书");
+    }
+
+    @Override
     public boolean isConferenceMember(Long conferenceId, String userId) {
         return isOrganizer(conferenceId, userId) || !getRoleCodes(conferenceId, userId).isEmpty();
     }

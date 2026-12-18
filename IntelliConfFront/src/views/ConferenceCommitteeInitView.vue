@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
 interface ConferenceInfo {
+  organizer: boolean
+  staffManager: boolean
+  currentState: string
   id: number
   title: string
   shortName: string
@@ -24,6 +27,7 @@ interface CommitteeRole {
 }
 
 interface CommitteeInvitation {
+  delegated: boolean
   invitationId: number
   sourceTaskId: number
   roleDefId: number
@@ -114,16 +118,14 @@ async function loadConference() {
 
 async function loadRoles() {
   const response = await http.get(`/api/conferences/${conference.value?.id}/committee/roles`)
-  roles.value = response.data.data || []
+  roles.value = (response.data.data || []).filter((r: CommitteeRole) => canEditRole(r.roleCode))
   if (!form.value.roleDefId && roles.value.length > 0) {
     form.value.roleDefId = roles.value[0]?.roleDefId
   }
 }
 
 async function loadInvitations() {
-  const response = await http.get(`/api/conferences/${conference.value?.id}/committee/invitations`, {
-    params: { sourceTaskId: sourceTaskId.value || undefined },
-  })
+  const response = await http.get(`/api/conferences/${conference.value?.id}/committee/invitations`)
   invitations.value = response.data.data || []
 }
 
@@ -138,8 +140,16 @@ async function loadPage() {
     return
   }
   loading.value = true
+  invitations.value = []
+  sourceTaskId.value = 0
+  summary.value = null
+  roles.value = []
+  form.value.roleDefId = undefined
   try {
     await loadConference()
+    if (!conference.value?.staffManager || conference.value.currentState === 'ARCHIVED') {
+      throw new Error('仅限未归档会议的创建者或受委托的会议秘书')
+    }
     const tasks = await http.get(`/api/conferences/${conference.value!.id}/tasks/generated`)
     const task = tasks.data.data?.find((t: { taskCode: string }) => t.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE')
     sourceTaskId.value = task?.taskId || 0
@@ -214,6 +224,38 @@ async function cancelInvitation(invitationId: number) {
   }
 }
 
+function canEditRole(code: string) {
+  return !!conference.value?.organizer || !['SECRETARY', 'GENERAL_CHAIR', 'ORGANIZER'].includes(code)
+}
+
+function prepareRole(row: CommitteeInvitation) {
+  form.value = { inviteeName: row.inviteeName || '', inviteeEmail: row.inviteeEmail,
+    inviteeAffiliation: row.inviteeAffiliation || '', roleDefId: undefined }
+  ElMessage.info('请选择新岗位并发送邀请，对方接受且完成交接后再解除原岗位')
+  document.querySelector('.committee-page .el-form')?.scrollIntoView({ behavior: 'smooth' })
+}
+
+async function updateMember(row: CommitteeInvitation, action: 'delegate' | 'remove') {
+  if (!conference.value || loading.value) return
+  const label = action === 'remove' ? '解除岗位' : row.delegated ? '收回委托' : '授权管理'
+  const detail = action === 'remove' ? '仅解除本岗位，未完成任务须先交接。'
+    : row.delegated ? '收回管理权限，保留秘书岗位。' : '允许管理普通岗位、调整会议计划和指派任务。'
+  if (!await ElMessageBox.confirm(row.inviteeEmail + ' · ' + row.roleName + '。' + detail, label,
+    { confirmButtonText: label, cancelButtonText: '取消' }).then(() => true, () => false)) return
+  const url = `/api/conferences/${conference.value.id}/committee/invitations/${row.invitationId}`
+  loading.value = true
+  try {
+    if (action === 'remove') await http.delete(url)
+    else await http.put(url + '/delegation', null, { params: { enabled: !row.delegated } })
+    ElMessage.success(label + '成功')
+    await loadPage()
+  } catch (error: any) {
+    ElMessage.error(error.response?.data?.message || error.message || '操作失败')
+  } finally {
+    loading.value = false
+  }
+}
+
 function getStatusType(status: string): 'success' | 'warning' | 'danger' | 'info' {
   if (status === 'ACCEPTED') return 'success'
   if (status === 'DECLINED' || status === 'CANCELLED') return 'danger'
@@ -276,11 +318,14 @@ onMounted(loadPage)
       </el-tag>
     </section>
 
-    <section class="content-grid">
+    <el-alert v-if="sourceTaskId" type="info" :closable="false"
+      :title="conference?.organizer ? '秘书接受邀请后，可在岗位管理中授权或收回委托。' : '已获管理委托。秘书和大会主席岗位由创建者管理。'"
+      description="更换岗位时，先增邀新岗位。对方接受并交接待办后，再解除原岗位。" />
+    <section v-if="sourceTaskId" class="content-grid">
       <div class="panel">
         <h2>邀请委员</h2>
         <el-form label-width="110px">
-          <el-form-item label="从名册选择">
+          <el-form-item v-if="conference?.organizer" label="从名册选择">
             <el-select v-model="selectedContact" filterable remote clearable :remote-method="searchContacts"
               placeholder="搜索姓名或邮箱，也可手动填写" @change="chooseContact">
               <el-option v-for="c in contacts" :key="c.email" :value="c.email"
@@ -325,10 +370,16 @@ onMounted(loadPage)
               <el-tag :type="getStatusType(row.invitationStatus)" effect="plain">{{ row.invitationStatus }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="Actions" width="180" fixed="right">
+          <el-table-column label="岗位管理" width="248" fixed="right">
             <template #default="{ row }">
+              <template v-if="row.invitationStatus === 'ACCEPTED'">
+                <el-button v-if="conference?.organizer && row.roleCode === 'SECRETARY'" link type="primary"
+                  @click="updateMember(row,'delegate')">{{ row.delegated ? '收回委托' : '授权管理' }}</el-button>
+                <el-button link type="primary" @click="prepareRole(row)">增调岗位</el-button>
+                <el-button v-if="canEditRole(row.roleCode)" link type="danger" @click="updateMember(row,'remove')">解除岗位</el-button>
+              </template>
               <el-button
-                v-if="['DRAFT', 'SENT', 'EXPIRED'].includes(row.invitationStatus)"
+                v-if="canEditRole(row.roleCode) && ['DRAFT', 'SENT', 'EXPIRED'].includes(row.invitationStatus)"
                 text
                 type="primary"
                 @click="sendInvitation(row.invitationId)"
@@ -336,7 +387,7 @@ onMounted(loadPage)
                 {{ row.invitationStatus === 'DRAFT' ? 'Send' : 'Resend' }}
               </el-button>
               <el-button
-                v-if="['DRAFT', 'SENT', 'EXPIRED'].includes(row.invitationStatus)"
+                v-if="canEditRole(row.roleCode) && ['DRAFT', 'SENT', 'EXPIRED'].includes(row.invitationStatus)"
                 text
                 type="danger"
                 @click="cancelInvitation(row.invitationId)"

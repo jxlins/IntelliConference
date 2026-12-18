@@ -23,6 +23,7 @@
     <select id="pageConference" parameterType="com.jxl.ai.intelliconf.dto.req.ConferencePageRepDTO"
             resultType="com.jxl.ai.intelliconf.dto.resp.ConferencePageRespDTO">
         SELECT c.title,
+               (c.create_user = #{createUser} OR c.create_user = #{creatorUsername}) AS organizer,
                c.short_name,
                c.start_time,
                c.end_time,

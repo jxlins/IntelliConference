@@ -296,6 +296,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         var access = com.jxl.ai.intelliconf.core.data.DataAccess.forRoles(memberRoles.getRoleCodes(conferenceDO.getId(), actor));
         respDTO.setDataAccess(access);
         respDTO.setOrganizer(access.owner());
+        respDTO.setStaffManager(memberRoles.canManageStaff(conferenceDO.getId(), actor));
         if (actor != null && actor.matches("[0-9]{1,18}")) respDTO.setCurrentUserId(Long.valueOf(actor));
         if (confLocalDO != null) {
             respDTO.setProvince(confLocalDO.getProvince());

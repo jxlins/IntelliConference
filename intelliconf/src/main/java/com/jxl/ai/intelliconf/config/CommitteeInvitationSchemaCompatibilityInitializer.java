@@ -16,6 +16,15 @@ public class CommitteeInvitationSchemaCompatibilityInitializer implements Applic
 
     @Override
     public void run(ApplicationArguments args) {
+        Integer missing = jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.tables t
+                WHERE t.table_schema=DATABASE() AND t.table_name='conf_member_role'
+                AND NOT EXISTS (SELECT 1 FROM information_schema.columns c WHERE c.table_schema=t.table_schema
+                    AND c.table_name=t.table_name AND c.column_name='staff_delegated')
+                """, Integer.class);
+        if (Integer.valueOf(1).equals(missing)) {
+            jdbcTemplate.execute("ALTER TABLE conf_member_role ADD COLUMN staff_delegated TINYINT NOT NULL DEFAULT 0");
+        }
         createTableIfMissing("conf_member_invitation", """
                 CREATE TABLE `conf_member_invitation` (
                   `id` bigint NOT NULL AUTO_INCREMENT,

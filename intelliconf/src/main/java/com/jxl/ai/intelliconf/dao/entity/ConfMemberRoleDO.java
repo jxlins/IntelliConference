@@ -44,6 +44,8 @@ public class ConfMemberRoleDO {
 
     private Integer isPrimary;
 
+    private Integer staffDelegated;
+
     private String memberStatus;
 
     private Date joinedAt;

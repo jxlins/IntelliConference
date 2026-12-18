@@ -81,22 +81,28 @@ const navigationGroups: NavigationGroup[] = [
   },
 ]
 
+const staffManager = ref(false)
 const access = ref<DataAccess>()
 watch(() => visible.value ? confId.value : '', async (key, _, onCleanup) => {
+  staffManager.value = false
   access.value = undefined
   if (!key) return
   let current = true
   onCleanup(() => { current = false })
   try {
     const context = await resolveConference(key)
-    if (current) access.value = context.access
+    if (current) {
+      staffManager.value = context.staffManager && !context.archived
+      access.value = context.access
+    }
   } catch { /* Hide restricted links until access is known. */ }
 }, { immediate: true })
 
 const visibleGroups = computed(() => navigationGroups.map(group => ({
   ...group,
   items: group.items.filter(item =>
-    (item.name !== 'Program' || access.value?.programRead)
+    (!['ConferenceCommitteeInit', 'ConferenceSetup'].includes(item.name) || staffManager.value)
+    && (item.name !== 'Program' || access.value?.programRead)
     && (item.name !== 'Operations' || access.value?.operations.length)
     && (item.name !== 'PaperLedger' || access.value?.paperRead)
     && (item.name !== 'Proceedings' || readiness.value.proceedings)

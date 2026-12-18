@@ -21,5 +21,5 @@ export async function resolveConference(shortName: string) {
   if (data.code !== '0' || !Number.isSafeInteger(id) || id < 1) {
     throw new Error(data.message || '无法识别会议')
   }
-  return { id, access: data.data.dataAccess as DataAccess | undefined, archived: data.data.currentState === 'ARCHIVED' }
+  return { id, staffManager: data.data.staffManager === true, access: data.data.dataAccess as DataAccess | undefined, archived: data.data.currentState === 'ARCHIVED' }
 }

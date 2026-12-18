@@ -60,6 +60,13 @@ public class CommitteeInvitationController {
         return Results.success();
     }
 
+    @PutMapping("/api/conferences/{conferenceId}/committee/invitations/{invitationId}/delegation")
+    public Result<Void> setDelegation(@PathVariable Long conferenceId, @PathVariable Long invitationId,
+                                      @RequestParam boolean enabled) {
+        committeeInvitationService.setDelegation(conferenceId, invitationId, enabled, currentUserId());
+        return Results.success();
+    }
+
     @DeleteMapping("/api/conferences/{conferenceId}/committee/invitations/{invitationId}")
     public Result<Void> deleteInvitationAndMember(@PathVariable Long conferenceId,
                                                    @PathVariable Long invitationId) {

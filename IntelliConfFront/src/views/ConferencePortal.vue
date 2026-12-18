@@ -7,6 +7,7 @@ import http from '../utils/http'
 import { conferenceLocation } from '../router/navigation'
 
 interface Conference {
+  organizer: boolean
   shortName: string
   title: string
   startTime?: string
@@ -275,6 +276,7 @@ onMounted(loadConferences)
                 {{ conf.setupStatus === 'TASK_GENERATED' ? '进入工作台' : '继续初始化' }}
               </el-button>
               <el-button
+                v-if="conf.organizer"
                 :icon="Delete"
                 type="danger"
                 text
