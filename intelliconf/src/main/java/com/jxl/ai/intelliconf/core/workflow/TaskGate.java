@@ -53,6 +53,9 @@ public class TaskGate {
     }
 
     public void check(ConfTaskDO task, Date now) {
+        if (task.getId() != null && tasks.openWork(task.getConferenceId(),task.getId()) > 0) {
+            throw new ClientException("请先完成或取消所有协作子任务");
+        }
         if (task.getPlannedStartTime() != null && now.before(task.getPlannedStartTime())) {
             throw new ClientException("尚未到计划开始时间");
         }

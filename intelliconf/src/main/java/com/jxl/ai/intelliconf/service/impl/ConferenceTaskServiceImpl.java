@@ -252,8 +252,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     @Override
     public List<TaskAssigneeCandidateRespDTO> listTaskAssigneeCandidates(Long conferenceId, Long taskId, String currentUserId) {
-        requireStaffManagement(conferenceId,currentUserId);
         ConfTaskDO task = requireGeneratedTask(conferenceId, taskId);
+        requireAssignmentAccess(conferenceId,currentUserId,task);
         if (!assignable(task)) return List.of();
         var counts = conferenceTaskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId, conferenceId)
@@ -304,17 +304,18 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     @Override
     @Transactional
     public void assignTask(Long conferenceId, Long taskId, String currentUserId, TaskAssignReqDTO request) {
-        requireStaffManagement(conferenceId,currentUserId);
         if (request == null || request.getAssigneeUserId() == null) {
             throw new ClientException("Assignee user id is required");
         }
         ConfTaskDO snapshot = requireGeneratedTask(conferenceId, taskId);
+        requireAssignmentAccess(conferenceId,currentUserId,snapshot);
         var memberRole = eligibleAssignees(snapshot, request.getAssigneeUserId()).stream().findFirst().orElse(null);
         var task = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId, conferenceId).eq(ConfTaskDO::getId, taskId).last("for update"));
         if (task == null || !assignable(task) || !java.util.Objects.equals(task.getPrincipalRole(), snapshot.getPrincipalRole())) {
             throw new ClientException("任务已结束、正在复核或角色已改变，请刷新");
         }
+        requireAssignmentAccess(conferenceId,currentUserId,task);
         if (memberRole == null) {
             throw new ClientException("Assigned user is not an active committee member of this conference");
         }
@@ -464,6 +465,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (task==null || !assignable(task) || !Integer.valueOf(0).equals(task.getIsCore())) {
             throw new ClientException("仅未完成、非核心且未送审的任务允许标为不适用");
         }
+        if (conferenceTaskMapper.openWork(conferenceId,taskId)>0) throw new ClientException("请先处理未完成的子任务");
         if (TaskGate.sendsMail(task)) {
             var plan=mailPlans.selectOne(Wrappers.query(new com.jxl.ai.intelliconf.dao.entity.ConfTaskMailPlanDO())
                     .eq("conference_id",conferenceId).eq("task_id",taskId).last("for update"));
@@ -732,6 +734,15 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                         .thenComparing(ConfTaskDO::getId))
                 .map(this::toGeneratedTaskResp)
                 .toList();
+    }
+
+    private void requireAssignmentAccess(Long conferenceId,String actor,ConfTaskDO task) {
+        var conference=requireConferenceTaskViewPermission(conferenceId,actor);
+        if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("会议已归档");
+        if (!memberRoleService.canManageStaff(conferenceId,actor)
+                && !actor.equals(String.valueOf(task.getPrincipalUserId()))) {
+            throw new ClientException("仅管理人员或当前负责人可以转交任务");
+        }
     }
 
     private void requireStaffManagement(Long conferenceId, String actor) {

@@ -106,6 +106,12 @@ public class PlanService {
         for (var row : rows) {
             String state = row.get("task_status").toString();
             if (codes.contains(row.get("task_code")) || Set.of("COMPLETED","CANCELLED").contains(state)) continue;
+            if (db.queryForObject("""
+                    SELECT COUNT(*) FROM conf_task_work w WHERE conference_id=? AND task_id=?
+                    AND action IN ('CREATE','TRANSFER') AND NOT EXISTS (
+                        SELECT 1 FROM conf_task_work n WHERE n.conference_id=w.conference_id AND n.task_id=w.task_id
+                        AND n.work_key=w.work_key AND n.revision>w.revision)
+                    """,Integer.class,id,row.get("id"))>0) throw new ClientException("请先处理协作子任务："+row.get("task_name"));
             if ("PENDING_REVIEW".equals(state)) throw new ClientException("请先处理待审任务：" + row.get("task_name"));
             db.update("UPDATE conf_task SET task_status='CANCELLED',remark='PROFILE_EXCLUDED',update_time=NOW() WHERE id=?",row.get("id"));
         }

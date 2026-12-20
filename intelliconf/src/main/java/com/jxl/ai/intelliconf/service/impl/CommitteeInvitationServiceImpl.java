@@ -225,6 +225,13 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
             if (roles.stream().noneMatch(r -> invitationId.equals(r.getSourceInvitationId()))) {
                 throw new ClientException("成员已变更，请刷新委员会名单");
             }
+            if (taskMapper.assignedWork(conferenceId,invitation.getAcceptedUserId())>0
+                    && memberRoleMapper.selectCount(Wrappers.lambdaQuery(ConfMemberRoleDO.class)
+                    .eq(ConfMemberRoleDO::getConferenceId,conferenceId)
+                    .eq(ConfMemberRoleDO::getUserId,invitation.getAcceptedUserId())
+                    .eq(ConfMemberRoleDO::getMemberStatus,"ACTIVE")) == 1) {
+                throw new ClientException("请先交接未完成的协作子任务");
+            }
             var outstanding = taskMapper.selectList(Wrappers.lambdaQuery(ConfTaskDO.class)
                     .eq(ConfTaskDO::getConferenceId, conferenceId)
                     .eq(ConfTaskDO::getPrincipalUserId, invitation.getAcceptedUserId())

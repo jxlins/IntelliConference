@@ -8,6 +8,7 @@ import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
+import CollaborationPanel from '../core/workflow/CollaborationPanel.vue'
 import PersonalWork from '../core/workflow/PersonalWork.vue'
 import { timestamp, type PersonalTask } from '../core/workflow/personalWork'
 
@@ -420,7 +421,9 @@ async function refreshPersonal() {
   }
 }
 
+const openSubtasks = ref(0)
 async function openTaskDetail(task: TaskInfo) {
+  openSubtasks.value = 0
   if (!conferenceInfo.value?.id) return
   reviewComment.value = ''
   activeTask.value = null
@@ -465,7 +468,7 @@ async function loadTaskSystemCheck() {
 }
 
 async function loadAssigneeCandidates() {
-  if (!canAssignFromList.value || !activeTask.value || !isOpen(activeTask.value) || activeTask.value.taskStatus === 'PENDING_REVIEW') return
+  if ((!canAssignFromList.value && !canExecute.value) || !activeTask.value || !isOpen(activeTask.value) || activeTask.value.taskStatus === 'PENDING_REVIEW') return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
   try {
     const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/assignee-candidates`)
@@ -579,6 +582,11 @@ async function completeCurrentTask() {
 
 async function assignCurrentTask() {
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId || !selectedAssigneeUserId.value) return
+  if (activeTask.value.principalUserId) {
+    const confirmed = await ElMessageBox.confirm('转交后，新负责人将接管现有子任务和材料。原负责人未使用的发信与用印批准将失效。','转交主任务',
+      { confirmButtonText:'确认转交', cancelButtonText:'取消' }).then(() => true, () => false)
+    if (!confirmed) return
+  }
   assigningTask.value = true
   try {
     const response = await http.post(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/assign`, {
@@ -599,7 +607,8 @@ async function assignCurrentTask() {
         principalName: assignee.memberName,
       }
     }
-    ElMessage.success('Task assigned')
+    ElMessage.success('负责人已更新')
+    taskDrawerVisible.value = false
     await loadGeneratedTasks()
   } catch (error: any) {
     ElMessage.error(error.response?.data?.message || 'Failed to assign task')
@@ -659,7 +668,7 @@ async function reviewCurrentTask(approve: boolean) {
 const canExecute = computed(() => !!conferenceInfo.value?.organizer || (!!activeTask.value?.principalUserId
   && activeTask.value.principalUserId === conferenceInfo.value?.currentUserId))
 const canCompleteTask = computed(() => {
-  if (!canExecute.value) return false
+  if (!canExecute.value || openSubtasks.value > 0) return false
   if (!activeTask.value) return false
   if (pendingReview.value || mailTask.value || timestamp(activeTask.value.plannedStartTime) > now.value) return false
   if (activeTask.value.requiresSubmission && !completionDesc.value.trim()) return false
@@ -779,6 +788,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <el-radio-button :value="false">{{ canAssignFromList ? '会议总览' : '任务与时间轴' }}</el-radio-button>
         </el-radio-group>
       </div>
+      <CollaborationPanel v-if="showPersonal" :conference-id="conferenceInfo.id" />
       <PersonalWork v-if="showPersonal" :tasks="tasks" :now="now" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'"
         :format-time="formatDateTime" :context="taskContext" @open="openTaskDetail" @refresh="refreshPersonal" />
       <template v-else>
@@ -922,6 +932,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
+          <CollaborationPanel @pending="openSubtasks = $event" v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute)" :key="activeTask.taskId"
+            :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolHistory :can-review="conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
@@ -942,8 +954,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
                 :value="candidate.userId"
               />
             </el-select>
-            <el-button type="primary" :loading="assigningTask" :disabled="!selectedAssigneeUserId" @click="assignCurrentTask">
-              确认指派
+            <el-button type="primary" :loading="assigningTask" :disabled="!selectedAssigneeUserId || selectedAssigneeUserId === activeTask.principalUserId" @click="assignCurrentTask">
+              {{ activeTask.principalUserId ? '转交主任务' : '确认指派' }}
             </el-button>
           </div>
 

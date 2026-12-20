@@ -9,6 +9,19 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ConfTaskMapper extends BaseMapper<ConfTaskDO> {
+    String OPEN_WORK = """
+            SELECT COUNT(*) FROM conf_task_work w WHERE w.conference_id=#{conference}
+              AND w.action IN ('CREATE','TRANSFER') AND NOT EXISTS (
+                SELECT 1 FROM conf_task_work n WHERE n.conference_id=w.conference_id
+                  AND n.task_id=w.task_id AND n.work_key=w.work_key AND n.revision>w.revision)
+            """;
+
+    @Select(OPEN_WORK + " AND w.task_id=#{task}")
+    int openWork(@Param("conference") Long conference,@Param("task") Long task);
+
+    @Select(OPEN_WORK + " AND w.assignee=#{actor}")
+    int assignedWork(@Param("conference") Long conference,@Param("actor") Long actor);
+
     @Select("SELECT COUNT(*) FROM conferences WHERE id=#{id} AND del_flag=0 AND COALESCE(current_state,'')!='ARCHIVED'")
     int toolConferenceOpen(@Param("id") Long id);
 
