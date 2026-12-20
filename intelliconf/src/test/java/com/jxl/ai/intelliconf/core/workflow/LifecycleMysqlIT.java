@@ -36,7 +36,7 @@ class LifecycleMysqlIT {
         UserContext.setUser(UserInfoDTO.builder().userId(id).username("test" + id).build());
     }
 
-    private void verifyToolApproval(ConferenceMemberRoleServiceImpl members, ConfTaskMapper tasks, ConferenceTaskServiceImpl service) {
+    private void verifyToolApproval(ConferenceMemberRoleServiceImpl members, ConfTaskMapper tasks, ConferenceTaskServiceImpl service, TaskInbox inbox) {
         var registry = new com.jxl.ai.intelliconf.tools.ToolRegistry(members,tasks,"");
         var runs = new com.jxl.ai.intelliconf.tools.ToolExecution(registry,db);
         long id = db.queryForObject("SELECT id FROM conf_task WHERE conference_id=1 AND task_code='PROCESS_VISA_INVITATION_LETTERS'",Long.class);
@@ -97,10 +97,13 @@ class LifecycleMysqlIT {
         assertFalse(members.canManageStaff(1L,"2"));
         assertFalse(service.listTaskAssigneeCandidates(1L,id,"2").isEmpty());
         service.assignTask(1L,id,"2",assign);
+        assertTrue(inbox.list(1L,"2").stream().anyMatch(m -> m.kind().equals("RELEASED") && m.taskId()==0));
+        assertFalse(inbox.list(1L,"2").stream().anyMatch(m -> m.taskId()==id));
         assertThrows(ClientException.class, () -> submit.apply("a"));
         assign.setAssigneeUserId(2L);
         assertThrows(ClientException.class, () -> service.assignTask(1L,id,"2",assign));
         login("4");
+        assertTrue(inbox.list(1L,"4").stream().anyMatch(m -> m.kind().equals("TRANSFER") && m.taskId()==id));
         service.assignTask(1L,id,"4",assign);
         login("1");
         assertEquals(2,new Collaboration(db,members).board(1L,id,"1").transfers().size());
@@ -301,7 +304,33 @@ class LifecycleMysqlIT {
         var all = service.generateTasksForConference(1L,"1");
         assertEquals(82, all.size());
         assertEquals("CONCLUDING",conference.selectById(1L).getCurrentState());
-        verifyToolApproval(members,tasks,service);
+        var inbox=new TaskInbox(db,members,tasks,conference);
+        verifyToolApproval(members,tasks,service,inbox);
+        assertTrue(inbox.remind(1L,committeeId,"1",3L));
+        assertFalse(inbox.remind(1L,committeeId,"1",3L));
+        assertThrows(ClientException.class, () -> inbox.remind(1L,committeeId,"1",4L));
+        login("3");
+        assertThrows(ClientException.class, () -> inbox.remind(1L,committeeId,"3",3L));
+        assertThrows(ClientException.class, () -> inbox.list(2L,"3"));
+        var originalDue=tasks.selectById(committeeId).getPlannedEndTime();
+        db.update("UPDATE conf_task SET planned_end_time=DATE_ADD(NOW(),INTERVAL 1 HOUR) WHERE id=?",committeeId);
+        assertTrue(inbox.list(1L,"3").stream().anyMatch(m -> m.kind().equals("DUE") && m.taskId()==committeeId));
+        db.update("UPDATE conf_task SET planned_end_time=DATE_SUB(NOW(),INTERVAL 1 HOUR) WHERE id=?",committeeId);
+        assertTrue(inbox.list(1L,"3").stream().anyMatch(m -> m.kind().equals("OVERDUE") && m.taskId()==committeeId));
+        db.update("UPDATE conf_task SET planned_end_time=? WHERE id=?",originalDue,committeeId);
+        db.update("INSERT INTO conf_tool_run(conference_id,task_id,actor,tool_code,request_id,input_digest,state) VALUES(1,?,'3','MAIL','fixture-inbox','fixture','FAILED')",committeeId);
+        var messages=inbox.list(1L,"3");
+        assertTrue(messages.stream().anyMatch(m -> m.kind().equals("TOOL_ERROR") && m.taskId()==committeeId));
+        assertTrue(messages.stream().anyMatch(m -> m.kind().equals("ASSIGN")));
+        var reminder=messages.stream().filter(m -> m.kind().equals("REMIND")).findFirst().orElseThrow();
+        inbox.read(1L,"3",List.of(reminder.key(),reminder.key()));
+        assertEquals(1,inbox.list(1L,"3").stream().filter(m->m.read() && m.kind().equals("REMIND")).count());
+        db.update("UPDATE conf_member_role SET member_status='INACTIVE' WHERE conference_id=1 AND user_id=3");
+        assertThrows(ClientException.class, () -> inbox.list(1L,"3"));
+        db.update("UPDATE conf_member_role SET member_status='ACTIVE' WHERE conference_id=1 AND user_id=3");
+        login("4");
+        assertThrows(ClientException.class, () -> inbox.read(1L,"4",List.of(reminder.key())));
+        login("1");
         var work = new Collaboration(db,members);
         login("3");
         var create = new Collaboration.Command(null,0,"CREATE","设备确认",2L,"核对设备","https://example.org/list");
@@ -312,6 +341,7 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> work.change(1L,committeeId,"3",
                 new Collaboration.Command(null,0,"CREATE","外部人员",999L,"说明","")));
         login("2");
+        assertTrue(inbox.list(1L,"2").stream().anyMatch(m -> m.kind().equals("WORK")));
         var mine = work.board(1L,null,"2");
         assertEquals(1,mine.items().size());
         var key = mine.items().get(0).key();
@@ -325,6 +355,7 @@ class LifecycleMysqlIT {
         work.change(1L,committeeId,"3",new Collaboration.Command(key,1,"TRANSFER","",4L,"交给现场组",""));
         login("2");
         assertTrue(work.board(1L,null,"2").items().isEmpty());
+        assertFalse(inbox.list(1L,"2").stream().anyMatch(m -> m.kind().equals("WORK")));
         var done = new Collaboration.Command(key,2,"DONE","",null,"确认完成","https://example.org/result");
         assertThrows(ClientException.class, () -> work.change(1L,committeeId,"2",done));
         login("1");
@@ -391,6 +422,7 @@ class LifecycleMysqlIT {
                 if (id.equals(committeeId)) {
                     assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"3",true,"wrong reviewer",1));
                     login("4");
+                    assertTrue(inbox.list(1L,"4").stream().anyMatch(m -> m.kind().equals("REVIEW") && m.taskId()==id.longValue()));
                     assertTrue(service.getTaskDetail(1L,id,"4").getCanReview());
                     assertTrue(service.listGeneratedTasksForConference(1L,"4").stream()
                             .anyMatch(item -> item.getTaskId().equals(id) && "REVIEW".equals(item.getPersonalState())));
@@ -413,6 +445,7 @@ class LifecycleMysqlIT {
                     assertTrue(reviews.board(1L,target,"2").incoming().isEmpty());
                     assertThrows(ClientException.class, () -> reviews.receive(1L,target,"2",id,2));
                     db.update("UPDATE conf_task_dep SET lag_days=0 WHERE conference_id=1 AND to_task_id=?",target);
+                    assertTrue(inbox.list(1L,"2").stream().anyMatch(m -> m.kind().equals("DELIVERY") && m.taskId()==target));
                     var delivery = reviews.board(1L,target,"2").incoming().get(0);
                     assertEquals("approved revision",delivery.description());
                     assertNull(delivery.material());
@@ -421,9 +454,11 @@ class LifecycleMysqlIT {
                     assertThrows(ClientException.class, () -> reviews.receive(1L,target,"2",id,1));
                     assertThrows(ClientException.class, () -> reviews.receive(2L,target,"2",id,2));
                     reviews.receive(1L,target,"2",id,2);
+                    assertFalse(inbox.list(1L,"2").stream().anyMatch(m -> m.kind().equals("DELIVERY") && m.taskId()==target));
                     assertThrows(ClientException.class, () -> reviews.receive(1L,target,"2",id,2));
                     assertNotNull(reviews.board(1L,target,"2").incoming().get(0).receivedAt());
                     login("3");
+                    assertTrue(inbox.list(1L,"3").stream().anyMatch(m -> m.kind().equals("RECEIPT")));
                     assertEquals(2L,reviews.board(1L,id,"3").receipts().get(0).receiver());
                     login("4");
                     assertThrows(ClientException.class, () -> reviews.receive(1L,target,"4",id,2));
@@ -436,6 +471,8 @@ class LifecycleMysqlIT {
         assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE task_status='COMPLETED'",Integer.class));
         assertEquals(7,db.queryForObject("SELECT COUNT(*) FROM conf_stage WHERE stage_status='COMPLETED' AND progress=100",Integer.class));
         assertEquals("ARCHIVED",conference.selectById(1L).getCurrentState());
+        assertTrue(inbox.list(1L,"1").isEmpty());
+        assertThrows(ClientException.class, () -> inbox.remind(1L,committeeId,"1",3L));
         assertThrows(ClientException.class, () -> work.change(1L,committeeId,"1",create));
         assertThrows(ClientException.class, () -> invite.setDelegation(1L,secretary,true,"1"));
         assertThrows(ClientException.class, () -> invite.sendInvitation(1L,local,"1"));

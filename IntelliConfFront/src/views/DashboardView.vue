@@ -8,6 +8,7 @@ import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
+import TaskInbox from '../core/workflow/TaskInbox.vue'
 import ReviewPanel from '../core/workflow/ReviewPanel.vue'
 import CollaborationPanel from '../core/workflow/CollaborationPanel.vue'
 import PersonalWork from '../core/workflow/PersonalWork.vue'
@@ -415,6 +416,7 @@ async function refreshPersonal() {
     await loadGeneratedTasks()
     now.value = Date.now()
     void loadReviewCount()
+    void inbox.value?.refresh()
   } catch (error: any) {
     tasks.value = []
     loadError.value = error.response?.data?.message || error.message || '任务加载失败'
@@ -423,6 +425,36 @@ async function refreshPersonal() {
   }
 }
 
+const inbox = ref<InstanceType<typeof TaskInbox>>()
+const workRevision = ref(0)
+const reminding = ref(false)
+async function openNotice(id:number,kind:string) {
+  if (kind === 'MAIL_ERROR') return goMailWorkflow()
+  if (kind === 'WORK') {
+    personal.value = true
+    workRevision.value++
+    await nextTick()
+    document.querySelector('.console-main .collab')?.scrollIntoView({block:'center'})
+    return
+  }
+  try {
+    await loadGeneratedTasks()
+    const task = tasks.value.find(row => row.taskId === id)
+    if (task) await openTaskDetail(task)
+    else ElMessage.warning('任务已转交或不可访问')
+  } catch { ElMessage.warning('请刷新后重新核对任务权限') }
+}
+async function remindLead() {
+  const task = activeTask.value
+  if (!task?.principalUserId || !conferenceInfo.value || reminding.value) return
+  reminding.value = true
+  try {
+    const {data} = await http.post(`/api/conferences/${conferenceInfo.value.id}/inbox/remind/${task.taskId}`,
+      null,{params:{assignee:task.principalUserId}})
+    ElMessage.success(data.data ? '已发送站内催办' : '今天已催办，无需重复发送')
+  } catch (e:any) { ElMessage.error(e.response?.data?.message || '催办失败，请刷新后重试') }
+  finally { reminding.value = false }
+}
 const openSubtasks = ref(0)
 async function openTaskDetail(task: TaskInfo) {
   openSubtasks.value = 0
@@ -751,6 +783,7 @@ function logout() {
   router.push('/auth')
 }
 
+watch(taskDrawerVisible, visible => { if (!visible) void inbox.value?.refresh() })
 watch(() => confId.value, loadDashboard, { immediate: true })
 onMounted(() => { clockTimer = setInterval(() => { now.value = Date.now() }, 60000) })
 onBeforeUnmount(() => { clearInterval(clockTimer) })
@@ -771,6 +804,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         </div>
       </div>
       <div class="header-actions">
+        <TaskInbox v-if="conferenceInfo && conferenceInfo.currentState !== 'ARCHIVED'" ref="inbox"
+          :key="conferenceInfo.id" :conference-id="conferenceInfo.id" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'" @open="openNotice" />
         <el-button :icon="Message" type="primary" @click="goMailReview">{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
         <el-button v-if="canAssignFromList" :icon="Setting" @click="goSetup">流程设置</el-button>
         <el-dropdown trigger="click">
@@ -797,7 +832,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <el-radio-button :value="false">{{ canAssignFromList ? '会议总览' : '任务与时间轴' }}</el-radio-button>
         </el-radio-group>
       </div>
-      <CollaborationPanel v-if="showPersonal" :conference-id="conferenceInfo.id" />
+      <CollaborationPanel v-if="showPersonal" :key="workRevision" :conference-id="conferenceInfo.id" />
       <PersonalWork v-if="showPersonal" :tasks="tasks" :now="now" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'"
         :format-time="formatDateTime" :context="taskContext" @open="openTaskDetail" @refresh="refreshPersonal" />
       <template v-else>
@@ -926,6 +961,9 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             <el-tag effect="plain">{{ completionLabel(activeTask.completionType) }}</el-tag>
           </div>
           <p class="drawer-desc">{{ activeTask.taskDesc || '暂无事务说明' }}</p>
+          <el-button v-if="canAssignFromList && activeTask.principalUserId && activeTask.principalUserId !== conferenceInfo?.currentUserId
+            && ['NOT_STARTED','IN_PROGRESS','REJECTED'].includes(activeTask.taskStatus || '')"
+            type="primary" plain :loading="reminding" @click="remindLead">站内催办负责人</el-button>
           <div class="drawer-grid">
             <span>建议负责角色：{{ roleLabel(activeTask.principalRole) }}</span>
             <span>计划时间：{{ formatDate(activeTask.plannedStartTime) }} - {{ formatDate(activeTask.plannedEndTime) }}</span>
