@@ -34,6 +34,7 @@ public class ConferenceTaskRespDTO {
     private String reviewComment;
     private String reviewedByName;
     private Boolean canReview;
+    private Integer reviewVersion;
     private String personalState;
     private Boolean requiresSubmission;
     private Long completedBy;

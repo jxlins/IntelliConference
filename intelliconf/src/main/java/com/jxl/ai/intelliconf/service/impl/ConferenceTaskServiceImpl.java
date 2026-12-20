@@ -99,6 +99,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     private final ConferenceMemberRoleService memberRoleService;
     private final ConferencePermissionService conferencePermissionService;
     private final StringRedisTemplate stringRedisTemplate;
+    private final com.jxl.ai.intelliconf.core.workflow.ReviewFlow reviews;
 
     @Override
     public List<ConferenceTaskRespDTO> previewTasksForConference(Long conferenceId, String currentUserId) {
@@ -171,7 +172,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             if (owner) putGeneratedTasksToCache(conferenceId, rows);
         }
         // Only the meeting-wide snapshot goes into Redis. Compute personal flags after reading it.
-        var visible = filterGeneratedTasksByVisibility(conferenceId, currentUserId, rows);
+        var designated = reviews.assignments(conferenceId);
+        var visible = filterGeneratedTasksByVisibility(conferenceId, currentUserId, rows,designated);
         Long actor = parseLongSafely(currentUserId);
         if (actor == null || "ARCHIVED".equals(conference.getCurrentState())) return visible;
         boolean reviewer = isReviewer(conferenceId, currentUserId);
@@ -182,7 +184,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             boolean assigned = actor.equals(row.getPrincipalUserId());
             if ("PENDING_REVIEW".equals(row.getTaskStatus())) {
                 boolean submitted = actor.equals(row.getCompletedBy());
-                if (reviewer && !submitted && Boolean.TRUE.equals(row.getRequiresSubmission())) {
+                if (matchesReviewer(designated.get(row.getTaskId()),actor,reviewer) && !submitted && Boolean.TRUE.equals(row.getRequiresSubmission())) {
                     row.setPersonalState("REVIEW");
                 } else if (assigned || submitted) {
                     row.setPersonalState("WAIT_REVIEW");
@@ -222,6 +224,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
     }
 
     @Override
+    @Transactional(readOnly=true)
     public ConferenceTaskRespDTO getTaskDetail(Long conferenceId, Long taskInstanceId, String currentUserId) {
         ConfTaskDO generatedTask = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getId, taskInstanceId)
@@ -231,9 +234,10 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             requireConferenceTaskViewPermission(conferenceId, currentUserId);
             validateGeneratedTaskViewPermission(conferenceId, generatedTask, currentUserId);
             var detail = toGeneratedTaskResp(generatedTask);
+            detail.setReviewVersion(reviews.revision(conferenceId,taskInstanceId));
             detail.setCanReview("PENDING_REVIEW".equals(generatedTask.getTaskStatus())
                     && !java.util.Objects.equals(generatedTask.getCompletedBy(), parseLongSafely(currentUserId))
-                    && isReviewer(conferenceId, currentUserId));
+                    && mayReview(conferenceId,taskInstanceId,currentUserId));
             return detail;
         }
         return toResp(requireVisibleTask(conferenceId, taskInstanceId, currentUserId));
@@ -509,6 +513,14 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         evictGeneratedTaskCacheAfterCommit(conferenceId);
     }
 
+    private boolean matchesReviewer(Long selected,Long actor,boolean fallback) {
+        return selected==null ? fallback : selected.equals(actor);
+    }
+
+    private boolean mayReview(Long conf,Long id,String actor) {
+        return matchesReviewer(conferenceTaskMapper.designatedReviewer(conf,id),parseLongSafely(actor),isReviewer(conf,actor));
+    }
+
     private boolean isReviewer(Long conferenceId, String actor) {
         return memberRoleService.isOrganizer(conferenceId, actor)
                 || memberRoleService.hasRole(conferenceId, actor, "GENERAL_CHAIR");
@@ -516,18 +528,20 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     @Override
     @Transactional
-    public void reviewGeneratedTask(Long conferenceId, Long taskId, String actor, boolean approve, String comment) {
-        requireConferenceTaskViewPermission(conferenceId, actor);
+    public void reviewGeneratedTask(Long conferenceId, Long taskId, String actor, boolean approve, String comment,int revision) {
         var task = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId, conferenceId).eq(ConfTaskDO::getId, taskId).last("for update"));
         if (task == null) throw new ClientException("任务不存在");
         var operator = parseLongSafely(actor);
-        TaskGate.checkReview(task, operator, isReviewer(conferenceId, actor), comment);
+        requireConferenceTaskViewPermission(conferenceId, actor);
+        if (conferenceTaskMapper.toolConferenceOpen(conferenceId)!=1) throw new ClientException("会议已归档");
+        TaskGate.checkReview(task, operator, mayReview(conferenceId, taskId, actor), comment);
         Date now = new Date();
         if (approve) {
             taskGate.check(task, now);
             validateGeneratedTaskCompletionCondition(conferenceId, task, actor, null);
         }
+        reviews.decide(task,operator,revision,approve,comment.trim());
         String state = approve ? "COMPLETED" : "REJECTED";
         var patch = ConfTaskDO.builder().taskStatus(state).reviewedBy(operator)
                 .reviewedByName(resolveOperatorName()).reviewedAt(now).reviewComment(comment.trim())
@@ -556,6 +570,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         }
         String next = pending ? "PENDING_REVIEW" : "COMPLETED";
         validateGeneratedTaskCompletionCondition(conferenceId, task, currentUserId, command);
+        if (pending) reviews.submit(task,parseLongSafely(currentUserId),command.getCompletionDesc(),command.getCompletionUrl());
 
         String oldStatus = task.getTaskStatus();
         Date now = new Date();
@@ -583,6 +598,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         update.setUpdateUser(operatorId);
         update.setUpdateTime(now);
         int updatedRows = conferenceTaskMapper.update(update, Wrappers.lambdaUpdate(ConfTaskDO.class)
+                .set(pending && update.getCompletionUrl()==null, ConfTaskDO::getCompletionUrl, null)
                 .set(pending, ConfTaskDO::getReviewComment, update.getReviewComment())
                 .set(pending, ConfTaskDO::getReviewedAt, update.getReviewedAt())
                 .set(pending, ConfTaskDO::getReviewedBy, update.getReviewedBy())
@@ -980,7 +996,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (currentUserIdValue != null && currentUserIdValue.equals(task.getPrincipalUserId())) {
             return;
         }
-        if ("PENDING_REVIEW".equals(task.getTaskStatus()) && isReviewer(conferenceId, currentUserId)) return;
+        if ("PENDING_REVIEW".equals(task.getTaskStatus()) && mayReview(conferenceId,task.getId(),currentUserId)) return;
         throw new ClientException("无权查看任务");
     }
 
@@ -1312,7 +1328,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
 
     private List<ConferenceTaskRespDTO> filterGeneratedTasksByVisibility(Long conferenceId,
                                                                          String currentUserId,
-                                                                         List<ConferenceTaskRespDTO> tasks) {
+                                                                         List<ConferenceTaskRespDTO> tasks, java.util.Map<Long,Long> designated) {
         if (memberRoleService.canManageStaff(conferenceId, currentUserId)) {
             return tasks;
         }
@@ -1323,7 +1339,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         boolean reviewer = isReviewer(conferenceId, currentUserId);
         return tasks.stream()
                 .filter(item -> currentUserIdValue.equals(item.getPrincipalUserId())
-                        || (reviewer && "PENDING_REVIEW".equals(item.getTaskStatus())))
+                        || (matchesReviewer(designated.get(item.getTaskId()),currentUserIdValue,reviewer) && "PENDING_REVIEW".equals(item.getTaskStatus())))
                 .toList();
     }
 

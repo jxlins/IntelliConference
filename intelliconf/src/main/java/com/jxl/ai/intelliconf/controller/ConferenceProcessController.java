@@ -176,14 +176,15 @@ public class ConferenceProcessController {
         return Results.success();
     }
 
-    public record Review(Boolean approve, String comment) {}
+    public record Review(Boolean approve, String comment, Integer revision) {}
 
     @PostMapping("/api/conferences/{conferenceId}/tasks/{taskId}/review")
     public Result<Void> review(@PathVariable Long conferenceId, @PathVariable Long taskId,
                                @RequestBody Review decision) {
+        if (decision.revision()==null) throw new com.jxl.ai.intelliconf.common.convention.exception.ClientException("请刷新页面并核对提交版本");
         if (decision.approve() == null) throw new com.jxl.ai.intelliconf.common.convention.exception.ClientException("请选择审核结果");
         conferenceTaskService.reviewGeneratedTask(conferenceId, taskId, currentUserId(),
-                decision.approve(), decision.comment());
+                decision.approve(), decision.comment(), decision.revision());
         return Results.success();
     }
 

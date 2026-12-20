@@ -8,6 +8,7 @@ import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
+import ReviewPanel from '../core/workflow/ReviewPanel.vue'
 import CollaborationPanel from '../core/workflow/CollaborationPanel.vue'
 import PersonalWork from '../core/workflow/PersonalWork.vue'
 import { timestamp, type PersonalTask } from '../core/workflow/personalWork'
@@ -63,6 +64,7 @@ interface TaskInfo extends PersonalTask {
   needReview?: number
   requiresSubmission?: boolean
   canReview?: boolean
+  reviewVersion?: number
   reviewComment?: string
   reviewedByName?: string
   sortOrder?: number
@@ -651,12 +653,19 @@ async function waiveTask() {
   } catch(e:any) { ElMessage.error(e.response?.data?.message || e.message) }
 }
 
+async function reloadReview() {
+  const task = activeTask.value
+  if (!task) return
+  await loadGeneratedTasks()
+  if (taskDrawerVisible.value && activeTask.value?.taskId === task.taskId) await openTaskDetail(task)
+}
+
 async function reviewCurrentTask(approve: boolean) {
   if (!activeTask.value?.canReview || !conferenceInfo.value || !reviewComment.value.trim()) return
   completingTask.value = true
   try {
     await http.post(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/review`,
-      { approve, comment: reviewComment.value.trim() })
+      { approve, comment: reviewComment.value.trim(), revision: activeTask.value.reviewVersion })
     taskDrawerVisible.value = false
     ElMessage.success(approve ? '已通过审核' : '已退回负责人')
     await refreshWorkflow()
@@ -932,6 +941,10 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
+          <ReviewPanel v-if="conferenceInfo" :key="'review-'+activeTask.taskId" :conference-id="conferenceInfo.id"
+            :task-id="activeTask.taskId" :requires-review="!!activeTask.requiresSubmission"
+            :editable="conferenceInfo.currentState !== 'ARCHIVED' && isOpen(activeTask)"
+            :pending="pendingReview" :revision="activeTask.reviewVersion" @changed="reloadReview" />
           <CollaborationPanel @pending="openSubtasks = $event" v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute)" :key="activeTask.taskId"
             :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
           <ToolHistory :can-review="conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
@@ -1022,7 +1035,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             <h3>{{ activeTask.requiresSubmission ? '提交与复核' : '完成记录' }}</h3>
             <p v-if="activeTask.reviewComment">审核人 {{ activeTask.reviewedByName }} · {{ activeTask.reviewComment }}</p>
             <p v-if="isFuture(activeTask)">未到计划开始时间，暂不能提交。</p>
-            <p v-if="activeTask.requiresSubmission && !pendingReview && isOpen(activeTask) && !pendingReview">提交说明必填。会议组织者或大会主席复核，提交人不能自审。</p>
+            <p v-if="activeTask.requiresSubmission && !pendingReview && isOpen(activeTask) && !pendingReview">提交说明必填。每次重提生成新版本，提交人不能自审。</p>
             <p v-if="mailTask">邮件按审核后的发送计划执行，所有收件人处理成功后完成。<el-button link type="primary" @click="goMailWorkflow">打开邮件审核</el-button></p>
             <el-button v-if="activeTask.taskCode === 'CONFIGURE_MAIL_ACCOUNT'" link type="primary" @click="goMailAccount">配置并测试邮箱</el-button>
             <el-input v-model="completionDesc" :readonly="pendingReview || !isOpen(activeTask)" type="textarea" :rows="4" :placeholder="taskSystemCheck?.evidenceRequired ? '请填写人工核对结论（必填）' : '填写完成说明，便于组织者追踪'" />
@@ -1031,7 +1044,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
 
           <div v-if="pendingReview" class="drawer-block">
             <el-input v-if="activeTask.canReview" v-model="reviewComment" type="textarea" placeholder="请填写审核意见" />
-            <p v-else>等待提交人以外的会议组织者或大会主席复核。</p>
+            <p v-else>等待有权限的其他成员复核。</p>
           </div>
           <div class="drawer-actions">
             <el-button @click="taskDrawerVisible = false">关闭</el-button>

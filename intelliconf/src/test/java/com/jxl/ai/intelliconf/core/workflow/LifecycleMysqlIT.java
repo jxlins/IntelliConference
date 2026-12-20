@@ -185,10 +185,11 @@ class LifecycleMysqlIT {
         var permissions = new ConferencePermissionServiceImpl(conference);
         var redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
         var registrations = new com.jxl.ai.intelliconf.core.data.RegistrationService(db,members);
+        var reviews = new ReviewFlow(db,members,tasks);
         var service = new ConferenceTaskServiceImpl(new TaskGate(registrations,tasks, mapper(ConferenceMailAccountMapper.class)),
                 mapper(ConfTaskMailPlanMapper.class), null, tasks, mapper(ConfTaskDefMapper.class), stages,
                 mapper(ConfStageDefMapper.class), conference, null, null, mapper(ConfTaskAttachmentMapper.class),
-                mapper(ConfTaskLogMapper.class), null, definitions, roles, null, members, permissions, redis);
+                mapper(ConfTaskLogMapper.class), null, definitions, roles, null, members, permissions, redis,reviews);
         login("1");
         db.update("""
                 INSERT INTO conferences(id,title,short_name,create_user,create_time,del_flag,setup_status,
@@ -373,24 +374,60 @@ class LifecycleMysqlIT {
                         """,id);
                 command.setEvidenceId(db.queryForObject("SELECT id FROM conf_task_attachment WHERE task_id=?",Long.class,id));
             }
+            if (id.equals(committeeId)) {
+                assertThrows(ClientException.class, () -> reviews.designate(1L,id,"1",999L));
+                login("4");
+                assertThrows(ClientException.class, () -> reviews.designate(1L,id,"4",4L));
+                login("1");
+                reviews.designate(1L,id,"1",4L);
+                command.setCompletionUrl("https://example.org/draft");
+            }
             var result = service.completeTask(1L,id,"1",command);
             if ("PENDING_REVIEW".equals(result.getTaskStatus())) {
                 assertTrue(service.listGeneratedTasksForConference(1L,"1").stream()
                         .anyMatch(entry -> entry.getTaskId().equals(id) && "WAIT_REVIEW".equals(entry.getPersonalState())));
-                assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"1",true,"self"));
+                assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"1",true,"self",1));
                 login("3");
-                assertTrue(service.listGeneratedTasksForConference(1L,"3").stream()
-                        .anyMatch(entry -> entry.getTaskId().equals(id) && "REVIEW".equals(entry.getPersonalState())));
                 if (id.equals(committeeId)) {
-                    service.reviewGeneratedTask(1L,id,"3",false,"please recheck");
-                    assertTrue(service.listGeneratedTasksForConference(1L,"3").stream()
-                            .anyMatch(entry -> entry.getTaskId().equals(id) && "REJECTED".equals(entry.getTaskStatus())
-                                    && "ASSIGNED".equals(entry.getPersonalState())));
+                    assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"3",true,"wrong reviewer",1));
+                    login("4");
+                    assertTrue(service.getTaskDetail(1L,id,"4").getCanReview());
+                    assertTrue(service.listGeneratedTasksForConference(1L,"4").stream()
+                            .anyMatch(item -> item.getTaskId().equals(id) && "REVIEW".equals(item.getPersonalState())));
+                    service.reviewGeneratedTask(1L,id,"4",false,"please recheck",1);
                     login("1");
+                    reviews.designate(1L,id,"1",3L);
+                    command.setCompletionDesc("approved revision");
+                    command.setCompletionUrl(null);
                     service.completeTask(1L,id,"1",command);
                     login("3");
+                    assertThrows(ClientException.class, () -> service.reviewGeneratedTask(1L,id,"3",true,"stale",1));
                 }
-                service.reviewGeneratedTask(1L,id,"3",true,"checked");
+                assertTrue(service.listGeneratedTasksForConference(1L,"3").stream()
+                        .anyMatch(entry -> entry.getTaskId().equals(id) && "REVIEW".equals(entry.getPersonalState())));
+                service.reviewGeneratedTask(1L,id,"3",true,"checked",id.equals(committeeId) ? 2 : 1);
+                if (id.equals(committeeId)) {
+                    long target=db.queryForObject("SELECT id FROM conf_task WHERE conference_id=1 AND task_code='PROCESS_VISA_INVITATION_LETTERS'",Long.class);
+                    db.update("INSERT INTO conf_task_dep(conference_id,from_task_id,to_task_id,lag_days) VALUES(1,?,?,1)",id,target);
+                    login("2");
+                    assertTrue(reviews.board(1L,target,"2").incoming().isEmpty());
+                    assertThrows(ClientException.class, () -> reviews.receive(1L,target,"2",id,2));
+                    db.update("UPDATE conf_task_dep SET lag_days=0 WHERE conference_id=1 AND to_task_id=?",target);
+                    var delivery = reviews.board(1L,target,"2").incoming().get(0);
+                    assertEquals("approved revision",delivery.description());
+                    assertNull(delivery.material());
+                    assertNull(tasks.selectById(id).getCompletionUrl());
+                    assertEquals(2,delivery.revision());
+                    assertThrows(ClientException.class, () -> reviews.receive(1L,target,"2",id,1));
+                    assertThrows(ClientException.class, () -> reviews.receive(2L,target,"2",id,2));
+                    reviews.receive(1L,target,"2",id,2);
+                    assertThrows(ClientException.class, () -> reviews.receive(1L,target,"2",id,2));
+                    assertNotNull(reviews.board(1L,target,"2").incoming().get(0).receivedAt());
+                    login("3");
+                    assertEquals(2L,reviews.board(1L,id,"3").receipts().get(0).receiver());
+                    login("4");
+                    assertThrows(ClientException.class, () -> reviews.receive(1L,target,"4",id,2));
+                }
                 login("1");
             }
             assertEquals("COMPLETED",tasks.selectById(id).getTaskStatus(),task.getTaskCode());
@@ -580,7 +617,7 @@ class LifecycleMysqlIT {
             var result=service.completeTask(2L,taskId,"1",cmd);
             if ("PENDING_REVIEW".equals(result.getTaskStatus())) {
                 login("3");
-                service.reviewGeneratedTask(2L,taskId,"3",true,"verified");
+                service.reviewGeneratedTask(2L,taskId,"3",true,"verified",1);
                 login("1");
             }
         }

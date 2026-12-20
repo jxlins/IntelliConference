@@ -9,6 +9,9 @@ import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface ConfTaskMapper extends BaseMapper<ConfTaskDO> {
+    @Select("SELECT reviewer_id FROM conf_task_review WHERE conference_id=#{conf} AND task_id=#{id} AND revision=0")
+    Long designatedReviewer(@Param("conf") long conf,@Param("id") long id);
+
     String OPEN_WORK = """
             SELECT COUNT(*) FROM conf_task_work w WHERE w.conference_id=#{conference}
               AND w.action IN ('CREATE','TRANSFER') AND NOT EXISTS (

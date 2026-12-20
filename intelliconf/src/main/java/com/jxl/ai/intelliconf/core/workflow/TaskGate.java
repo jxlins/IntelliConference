@@ -99,7 +99,7 @@ public class TaskGate {
             throw new ClientException("任务不在待审核状态，请刷新");
         }
         if (!authorized || actor == null || actor.equals(task.getCompletedBy())) {
-            throw new ClientException("需由提交人以外的会议组织者或大会主席审核");
+            throw new ClientException("仅限有审核权限且未提交该版本的人员操作");
         }
         if (reason == null || reason.isBlank()) throw new ClientException("请填写审核意见");
     }
