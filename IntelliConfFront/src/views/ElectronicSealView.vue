@@ -16,7 +16,7 @@ const router = useRouter()
 const route = useRoute()
 const confId = computed(() => getConferenceId(route.query))
 const approval = ref<InstanceType<typeof ToolApproval>>()
-const assignedConference = ref<number>()
+const assignedConference = ref<string>()
 const ready = ref(false)
 const requesting = computed(() => !!assignedConference.value && !approval.value?.approved)
 onMounted(async () => {

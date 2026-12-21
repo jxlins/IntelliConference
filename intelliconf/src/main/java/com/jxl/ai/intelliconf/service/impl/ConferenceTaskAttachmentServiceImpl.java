@@ -50,12 +50,13 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
     private final ConfTaskLogMapper taskLogMapper;
     private final ConferencePermissionService conferencePermissionService;
     private final List<TaskAttachmentProcessor> attachmentProcessors;
+    private Path attachmentRoot = Paths.get(System.getProperty("user.dir"), "uploads", "task-attachments");
 
     @Override
     @Transactional
     public TaskAttachmentRespDTO uploadAttachment(Long conferenceId, Long taskId, MultipartFile file, String currentUserId) {
         requireConference(conferenceId);
-        ConfTaskDO task = accessTask(conferenceId, taskId, currentUserId, true);
+        ConfTaskDO task = accessTask(conferenceId, taskId, currentUserId, true, true);
         if (file == null || file.isEmpty()) {
             throw new ClientException("Please upload a file");
         }
@@ -65,8 +66,7 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
         String operatorName = resolveOperatorName();
         String originalFilename = StringUtils.hasText(file.getOriginalFilename()) ? file.getOriginalFilename().trim() : "attachment";
         String storedFileName = UUID.randomUUID() + "-" + originalFilename.replaceAll("[\\\\/:*?\"<>|]", "_");
-        Path uploadDir = Paths.get(System.getProperty("user.dir"), "uploads", "task-attachments",
-                String.valueOf(conferenceId), String.valueOf(taskId));
+        Path uploadDir = attachmentRoot.resolve(String.valueOf(conferenceId)).resolve(String.valueOf(taskId));
         try {
             Files.createDirectories(uploadDir);
             Path targetPath = uploadDir.resolve(storedFileName);
@@ -221,6 +221,10 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
     }
 
     private ConfTaskDO accessTask(Long conferenceId, Long taskId, String user, boolean writing) {
+        return accessTask(conferenceId,taskId,user,writing,false);
+    }
+
+    private ConfTaskDO accessTask(Long conferenceId, Long taskId, String user, boolean writing, boolean upload) {
         ConfTaskDO task = taskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getId, taskId)
                 .eq(ConfTaskDO::getConferenceId, conferenceId)
@@ -233,7 +237,9 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
         Long selected = taskMapper.designatedReviewer(conferenceId,taskId);
         boolean reviewer = !writing && "PENDING_REVIEW".equals(task.getTaskStatus())
                 && (selected==null ? memberRoles.hasRole(conferenceId,user,"GENERAL_CHAIR") : selected.equals(actor));
-        if (actor == null || (!reviewer && !actor.equals(task.getPrincipalUserId()) && !memberRoles.isOrganizer(conferenceId, user))) {
+        boolean provider = upload && EvidenceCheck.chairCheck(task) && memberRoles.canManageStaff(conferenceId,user)
+                && taskMapper.toolConferenceOpen(conferenceId)==1;
+        if (actor == null || (!provider && !reviewer && !actor.equals(task.getPrincipalUserId()) && !memberRoles.isOrganizer(conferenceId, user))) {
             throw new ClientException("仅负责人和会议组织者可以访问核对材料");
         }
         if (writing && ("PENDING_REVIEW".equals(task.getTaskStatus()) || "COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus()))) {
@@ -255,7 +261,7 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
                 .eq(ConfTaskAttachmentDO::getId, attachmentId));
         if (file == null) throw new ClientException("未找到材料");
         try {
-            Path folder = Paths.get("uploads", "task-attachments", conferenceId.toString(), taskId.toString()).toRealPath();
+            Path folder = attachmentRoot.resolve(conferenceId.toString()).resolve(taskId.toString()).toRealPath();
             Path path = Path.of(file.getFileUrl()).toRealPath();
             if (folder.equals(path.getParent()) && Files.isRegularFile(path)) return path;
         } catch (IOException ex) {

@@ -8,7 +8,7 @@ import ToolList from './ToolList.vue'
 
 const route = useRoute()
 const shortName = computed(() => getConferenceId(route.query))
-const conferenceId = ref<number>()
+const conferenceId = ref<string>()
 const owner = ref(false)
 const problem = ref('')
 watch(shortName, async (key, _, onCleanup) => {

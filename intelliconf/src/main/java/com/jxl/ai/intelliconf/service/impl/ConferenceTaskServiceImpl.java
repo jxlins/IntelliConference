@@ -234,6 +234,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             requireConferenceTaskViewPermission(conferenceId, currentUserId);
             validateGeneratedTaskViewPermission(conferenceId, generatedTask, currentUserId);
             var detail = toGeneratedTaskResp(generatedTask);
+            detail.setCanProvideEvidence(EvidenceCheck.chairCheck(generatedTask)
+                    && memberRoleService.canManageStaff(conferenceId,currentUserId));
             detail.setReviewVersion(reviews.revision(conferenceId,taskInstanceId));
             detail.setCanReview("PENDING_REVIEW".equals(generatedTask.getTaskStatus())
                     && !java.util.Objects.equals(generatedTask.getCompletedBy(), parseLongSafely(currentUserId))
@@ -1090,7 +1092,10 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                     .notIn(ConfTaskDO::getTaskStatus, ConferenceTaskConstant.TASK_STATUS_COMPLETED,
                             ConferenceTaskConstant.TASK_STATUS_CANCELLED)) : 0;
             return EvidenceCheck.evaluate(task, latest, parseLongSafely(currentUserId),
-                    memberRoleService.isOrganizer(conferenceId, currentUserId), unfinished);
+                    memberRoleService.isOrganizer(conferenceId, currentUserId)
+                        || (EvidenceCheck.chairCheck(task)
+                            && java.util.Objects.equals(task.getPrincipalUserId(),parseLongSafely(currentUserId))
+                            && memberRoleService.hasRole(conferenceId,currentUserId,"GENERAL_CHAIR")), unfinished);
         }
         List<ConfCommitteeRoleDefDO> requiredRoles = committeeRoleDefMapper.selectList(Wrappers.lambdaQuery(ConfCommitteeRoleDefDO.class)
                 .eq(ConfCommitteeRoleDefDO::getStatus, 1)

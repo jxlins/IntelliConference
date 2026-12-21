@@ -289,9 +289,9 @@ class LifecycleMysqlIT {
         UserContext.removeUser();
     }
 
-    @Test void sevenStages() throws Exception {
+    private void initialize(String database) throws Exception {
         var data = new DriverManagerDataSource("jdbc:mysql://127.0.0.1:" + System.getenv("INTELLICONF_TEST_PORT")
-                + "/workflow_test?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
+                + "/" + database + "?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
         db = new JdbcTemplate(data);
         var schema = new ResourceDatabasePopulator(new FileSystemResource("../deploy/init/00_schema.sql"));
         schema.setSqlScriptEncoding("UTF-8");
@@ -315,6 +315,16 @@ class LifecycleMysqlIT {
         factory.setConfiguration(config);
         factory.setDataSource(data);
         session = factory.getObject().openSession(true);
+    }
+
+    @Test void delegatedTeam(@org.junit.jupiter.api.io.TempDir java.nio.file.Path uploads) throws Exception {
+        initialize("team_test");
+        new TeamRehearsal(db, session, uploads).run();
+    }
+
+    @Test void sevenStages() throws Exception {
+        initialize("workflow_test");
+        var data=db.getDataSource();
         var conference = mapper(ConferenceMapper.class);
         var tasks = mapper(ConfTaskMapper.class);
         var stages = mapper(ConfStageMapper.class);

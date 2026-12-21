@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import http from '../core/workflowHttp'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
-const props = defineProps<{ conferenceId: number; taskId?: number; canReview?: boolean }>()
+const props = defineProps<{ conferenceId: number | string; taskId?: number; canReview?: boolean }>()
 interface Run { id: number; taskId?: number; code: string; actor: string; state: string; summary: string; createdAt: string }
 const records = ref<Run[]>([])
 const error = ref(false)

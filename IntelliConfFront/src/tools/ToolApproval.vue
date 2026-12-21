@@ -4,7 +4,7 @@ import { useRoute } from 'vue-router'
 import http from '../core/workflowHttp'
 import { executionHeaders } from './execution'
 
-const props = defineProps<{ conferenceId: number; code: 'MAIL' | 'SEAL' }>()
+const props = defineProps<{ conferenceId: number | string; code: 'MAIL' | 'SEAL' }>()
 const route = useRoute()
 const material = ref('')
 const approved = ref<number>()

@@ -19,12 +19,18 @@ public final class EvidenceCheck {
 
     private EvidenceCheck() {}
 
+    public static boolean chairCheck(ConfTaskDO task) {
+        return ("FINAL_READINESS_CHECK".equals(task.getTaskCode()) || CLOSE.equals(task.getTaskCode()))
+                && "SYSTEM_CHECK".equals(task.getCompletionType()) && Integer.valueOf(1).equals(task.getNeedReview())
+                && "GENERAL_CHAIR".equals(task.getPrincipalRole());
+    }
+
     public static boolean supports(String code) {
         return code != null && REQUIREMENTS.containsKey(code);
     }
 
     public static TaskSystemCheckRespDTO evaluate(ConfTaskDO task, ConfTaskAttachmentDO file,
-                                                   Long actor, boolean organizer, long unfinished) {
+                                                   Long actor, boolean authorizedReviewer, long unfinished) {
         String code = task.getTaskCode();
         var result = TaskSystemCheckRespDTO.builder().taskCode(code).checkType("SYSTEM_CHECK").canComplete(false);
         if (!supports(code)) {
@@ -42,8 +48,8 @@ public final class EvidenceCheck {
             return result.message(prompt + "仍有 " + unfinished + " 项核心任务未完成。").build();
         }
         if (actor == null || (Integer.valueOf(1).equals(task.getNeedReview())
-                && (!organizer || actor.equals(file.getUploadedBy())))) {
-            return result.message(prompt + "请由最新材料上传者以外的会议组织者复核。").build();
+                && (!authorizedReviewer || actor.equals(file.getUploadedBy())))) {
+            return result.message(prompt + "请由未上传本版材料的授权人员复核。").build();
         }
         return result.canComplete(true).message(prompt + "请核对最新材料并填写完成说明，系统未自动验证文件内容。").build();
     }

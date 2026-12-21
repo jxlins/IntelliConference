@@ -10,15 +10,16 @@ export interface DataAccess {
   programWrite: boolean
 }
 
-export async function resolveConferenceId(shortName: string): Promise<number> {
+export async function resolveConferenceId(shortName: string): Promise<string> {
   return (await resolveConference(shortName)).id
 }
 
 export async function resolveConference(shortName: string) {
   if (!shortName) throw new Error('缺少会议简称')
   const { data } = await http.get('/api/intelli-conf/v1/conference/' + encodeURIComponent(shortName))
-  const id = Number(data.data?.id)
-  if (data.code !== '0' || !Number.isSafeInteger(id) || id < 1) {
+  const raw = data.data?.id
+  const id = typeof raw === 'string' || Number.isSafeInteger(raw) ? String(raw) : ''
+  if (data.code !== '0' || !/^[1-9][0-9]{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807')) {
     throw new Error(data.message || '无法识别会议')
   }
   return { id, staffManager: data.data.staffManager === true, access: data.data.dataAccess as DataAccess | undefined, archived: data.data.currentState === 'ARCHIVED' }

@@ -4,8 +4,9 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { conferenceLocation } from '../router/navigation'
 import http from '../utils/http'
+import ToolHistory from './ToolHistory.vue'
 
-const props = defineProps<{ conferenceId: number; shortName: string; taskId?: number }>()
+const props = defineProps<{ conferenceId: number | string; shortName: string; taskId?: number; showHistory?: boolean }>()
 const router = useRouter()
 const routes = { DISCOVERY:'AuthorDiscovery', REGISTRATION_GAPS:'Registration', DELIVERY:'Program', SEAL: 'ElectronicSeal', MAIL: 'MailCompose', INVITATION: 'InvitationGateway' } as const
 interface Tool { code: keyof typeof routes; name: string; input: string; output: string }
@@ -59,6 +60,7 @@ watch(() => [props.conferenceId, props.shortName, props.taskId], reload, { immed
 </script>
 
 <template>
+  <ToolHistory v-if="showHistory && taskId && tools.length" :conference-id="conferenceId" :task-id="taskId" />
   <section v-if="!taskId || tools.length || error" class="tool-list">
     <h3 v-if="taskId">任务工具</h3>
     <el-skeleton v-if="loading" :rows="2" animated />

@@ -47,8 +47,14 @@ public class ToolExecution {
     public static Long taskId(jakarta.servlet.http.HttpServletRequest http) {
         String id = http.getHeader("X-Task-Id");
         if (id == null) return null;
-        if (!id.matches("[1-9][0-9]{0,17}")) throw new ClientException("任务编号格式错误");
-        return Long.valueOf(id);
+        return positiveId(id);
+    }
+
+    private static Long positiveId(String id) {
+        if (id.matches("[1-9][0-9]{0,18}")) {
+            try { return Long.valueOf(id); } catch (NumberFormatException ignored) { }
+        }
+        throw new ClientException("编号格式错误");
     }
 
     static String key(String value) {
@@ -85,9 +91,10 @@ public class ToolExecution {
             return null;
         }
         String approval = http.getHeader("X-Approval-Id");
-        if (!"EXECUTE".equals(intent) || approval == null || !approval.matches("[1-9][0-9]{0,17}")) {
+        if (!"EXECUTE".equals(intent) || approval == null) {
             throw new ClientException("请先提交材料并由会议创建者批准");
         }
+        Long approvalId = positiveId(approval);
         // Consume exactly one approved version before calling the external service.
         int claimed = db.update("""
                 UPDATE conf_tool_run r JOIN conf_task t ON t.conference_id=r.conference_id AND t.id=r.task_id
@@ -97,9 +104,9 @@ public class ToolExecution {
                   AND r.input_digest=? AND r.state='APPROVED' AND t.principal_user_id=?
                   AND t.task_status IN ('NOT_STARTED','IN_PROGRESS','REJECTED') AND c.del_flag=0
                   AND COALESCE(c.current_state,'')!='ARCHIVED'
-                """, Long.valueOf(approval),conference,task,actor,code,fingerprint,Long.valueOf(actor));
+                """, approvalId,conference,task,actor,code,fingerprint,Long.valueOf(actor));
         if (claimed != 1) throw new ClientException("审批未通过、已使用、已失效或材料与申请不一致");
-        String request = db.queryForObject("SELECT request_id FROM conf_tool_run WHERE id=?",String.class,Long.valueOf(approval));
+        String request = db.queryForObject("SELECT request_id FROM conf_tool_run WHERE id=?",String.class,approvalId);
         return perform(conference,code,request,action,describe);
     }
 

@@ -302,7 +302,10 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         respDTO.setOrganizer(access.owner());
         respDTO.setStaffManager(memberRoles.canManageStaff(conferenceDO.getId(), actor));
         respDTO.setShiftManager(respDTO.isStaffManager() || memberRoles.hasRole(conferenceDO.getId(),actor,"LOCAL_CHAIR"));
-        if (actor != null && actor.matches("[0-9]{1,18}")) respDTO.setCurrentUserId(Long.valueOf(actor));
+        if (actor != null) {
+            try { respDTO.setCurrentUserId(Long.valueOf(actor)); }
+            catch (NumberFormatException ignored) { /* Legacy sessions can identify an owner by username only. */ }
+        }
         if (confLocalDO != null) {
             respDTO.setProvince(confLocalDO.getProvince());
             respDTO.setCity(confLocalDO.getCity());

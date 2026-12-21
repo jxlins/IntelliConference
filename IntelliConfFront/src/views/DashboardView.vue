@@ -68,6 +68,7 @@ interface TaskInfo extends PersonalTask {
   requiresSubmission?: boolean
   canReview?: boolean
   reviewVersion?: number
+  canProvideEvidence?: boolean
   reviewComment?: string
   reviewedByName?: string
   sortOrder?: number
@@ -525,7 +526,7 @@ async function uploadTaskAttachment(options: UploadRequestOptions) {
     await http.post(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/attachments`, formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
     })
-    ElMessage.success('Attachment uploaded')
+    ElMessage.success('材料已上传')
     await Promise.all([loadTaskAttachments(), loadTaskSystemCheck()])
   } catch (error: any) {
     ElMessage.error(error.response?.data?.message || 'Failed to upload attachment')
@@ -989,8 +990,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             :pending="pendingReview" :revision="activeTask.reviewVersion" @changed="reloadReview" />
           <CollaborationPanel @pending="openSubtasks = $event" v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute)" :key="activeTask.taskId"
             :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
-          <ToolHistory :can-review="conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
-          <ToolList v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
+          <ToolHistory can-review v-if="conferenceInfo?.organizer && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
+          <ToolList :show-history="!conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
             :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
 
           <div v-if="canAssignFromList && activeTask.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE'" class="drawer-block">
@@ -1017,10 +1018,13 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <div v-if="activeTask.completionType === 'FILE_UPLOAD' || taskSystemCheck?.evidenceRequired" class="drawer-block">
             <div class="block-head">
               <h3>任务附件</h3>
-              <el-upload v-if="canExecute && isOpen(activeTask) && !pendingReview" :http-request="uploadTaskAttachment" :show-file-list="false">
+              <el-upload v-if="(canExecute || activeTask.canProvideEvidence) && isOpen(activeTask) && !pendingReview" :http-request="uploadTaskAttachment" :show-file-list="false">
                 <el-button type="primary" :loading="attachmentLoading">上传文件</el-button>
               </el-upload>
             </div>
+            <p v-if="activeTask.canProvideEvidence && !canExecute">
+              上传后由负责此任务的大会主席独立复核。{{ taskSystemCheck?.evidenceId ? '已提交材料 #' + taskSystemCheck.evidenceId : '尚未上传材料' }}
+            </p>
             <div v-if="taskAttachments.length" class="attachment-list">
               <div v-for="attachment in taskAttachments" :key="attachment.attachmentId" class="attachment-row">
                 <div class="attachment-main">

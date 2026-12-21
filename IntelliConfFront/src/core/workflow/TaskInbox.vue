@@ -100,7 +100,7 @@ defineExpose({refresh})
           <small v-if="row.time">{{ date.format(row.time) }}</small>
         </div>
         <p>{{ row.title }}</p>
-        <el-button v-if="row.taskId || row.kind==='WORK'" link type="primary" :disabled="busy" @click="mark([row],row)">
+        <el-button v-if="row.kind!=='RELEASED'" link type="primary" :disabled="busy" @click="mark([row],row)">
           {{ row.kind==='WORK' ? '查看协作' : row.kind==='MAIL_ERROR' ? '查看邮件计划' : '查看任务' }}
         </el-button>
         <el-button v-if="!row.read" link :disabled="busy" @click="mark([row])">标为已读</el-button>
