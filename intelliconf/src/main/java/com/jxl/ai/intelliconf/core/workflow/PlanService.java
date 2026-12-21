@@ -92,6 +92,7 @@ public class PlanService {
                   AND (starts_at < ? OR ends_at > ?)
                 """,Integer.class,id,dates.get("start"),dates.get("end"))>0)
             throw new ClientException("现有场次超出新会期，请先调整或取消场次");
+        com.jxl.ai.intelliconf.core.data.ShiftService.checkWindow(db,id,dates.get("start"),dates.get("end"));
         db.update("""
                 INSERT INTO conf_workflow_profile(conference_id,revision,settings,changed_by) VALUES(?,?,?,?)
                 ON DUPLICATE KEY UPDATE revision=VALUES(revision),settings=VALUES(settings),changed_by=VALUES(changed_by)

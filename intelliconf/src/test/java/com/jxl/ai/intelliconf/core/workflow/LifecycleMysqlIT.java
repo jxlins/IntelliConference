@@ -1,6 +1,8 @@
 package com.jxl.ai.intelliconf.core.workflow;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.jxl.ai.intelliconf.core.data.ShiftService;
+import com.jxl.ai.intelliconf.core.data.ShiftService.Assignment;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
 import com.jxl.ai.intelliconf.common.biz.user.UserContext;
@@ -146,6 +148,71 @@ class LifecycleMysqlIT {
         assertEquals(2,send.apply("a@example.org"));
         assertThrows(ClientException.class, () -> send.apply("a@example.org"));
         login("1");
+    }
+
+    private void verifyShifts(ConferenceMemberRoleServiceImpl members) {
+        var shifts=new ShiftService(db,members);
+        var start=java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).withSecond(0).withNano(0).minusMinutes(5);
+        var end=start.plusHours(1);
+        db.update("INSERT INTO sys_user(id,username,password,email,del_flag) VALUES(90,'helper90','fixture','helper90@example.org',0)");
+        for (long conf:List.of(30L,31L)) {
+            db.update("""
+                    INSERT INTO conferences(id,title,short_name,create_user,del_flag,conference_start_date,conference_end_date)
+                    VALUES(?, 'Demo',?,'1',0,DATE_SUB(NOW(),INTERVAL 2 DAY),DATE_ADD(NOW(),INTERVAL 2 DAY))
+                    """,conf,"SHIFT"+conf);
+        }
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 30,4,role_code,role_name,committee_type,committee_name FROM conf_committee_role_def WHERE role_code='LOCAL_CHAIR'
+                """);
+        var work=new Assignment("helper90","A","VOLUNTEER","Hall",start,end,"test equipment",null);
+        login("4");
+        shifts.assign(30,"4",work);
+        long id=shifts.roster(30,"4").get(0).id();
+        assertThrows(ClientException.class, () -> ShiftService.checkWindow(db,30,new java.util.Date(),
+                new java.util.Date(System.currentTimeMillis()+86400000L)));
+        assertThrows(ClientException.class, () -> shifts.assign(30,"4",
+                new Assignment("HELPER90","A","VOLUNTEER","Hall",end,end.plusHours(1),"invalid",null)));
+        assertThrows(ClientException.class, () -> shifts.assign(30,"4",
+                new Assignment("helper90","A","VOLUNTEER","Hall",end,end.plusDays(5),"invalid",null)));
+        assertThrows(ClientException.class, () -> shifts.assign(30,"4",work));
+        assertThrows(ClientException.class, () -> shifts.roster(31,"4"));
+        assertThrows(ClientException.class, () -> shifts.assign(30,"4",
+                new Assignment("helper90","A","VOLUNTEER","Hall",end,start,"bad",null)));
+        login("1");
+        assertThrows(ClientException.class, () -> shifts.assign(31,"1",work));
+        shifts.assign(31,"1",new Assignment("helper90","B","TECH","Room",end,end.plusHours(1),"private",null));
+        long next=shifts.roster(31,"1").get(0).id();
+        login("90");
+        assertFalse(members.isConferenceMember(30L,"90"));
+        assertThrows(ClientException.class, () -> members.requireMember(30L,"90"));
+        assertThrows(ClientException.class, () -> new Collaboration(db,members).board(30L,null,"90"));
+        assertEquals(2,shifts.mine("90").size());
+        assertEquals("test equipment",shifts.detail(30,id,"90").instructions());
+        assertNull(shifts.mine("90").get(1).instructions());
+        assertThrows(ClientException.class, () -> shifts.detail(31,next,"90"));
+        assertThrows(ClientException.class, () -> shifts.detail(31,id,"90"));
+        assertThrows(ClientException.class, () -> shifts.roster(30,"90"));
+        assertThrows(ClientException.class, () -> shifts.revoke(30,id,"90"));
+        login("1");
+        assertThrows(ClientException.class, () -> shifts.detail(30,id,"1"));
+        assertThrows(ClientException.class, () -> shifts.revoke(31,id,"1"));
+        shifts.assign(30,"1",new Assignment("test2","B","TECH","Office",start,end,"handover",id));
+        long replacement=shifts.roster(30,"1").stream().filter(r->r.id()!=id).findFirst().orElseThrow().id();
+        login("90");
+        assertThrows(ClientException.class, () -> shifts.detail(30,id,"90"));
+        login("2");
+        assertEquals("handover",shifts.detail(30,replacement,"2").instructions());
+        db.update("UPDATE conf_onsite_shift SET ends_at=NOW() WHERE id=?",replacement);
+        assertThrows(ClientException.class, () -> shifts.detail(30,replacement,"2"));
+        login("1");
+        shifts.revoke(31,next,"1");
+        login("90");
+        assertTrue(shifts.mine("90").isEmpty());
+        login("1");
+        assertThrows(ClientException.class, () -> shifts.revoke(31,next,"1"));
+        db.update("UPDATE conferences SET current_state='ARCHIVED' WHERE id=30");
+        assertThrows(ClientException.class, () -> shifts.assign(30,"1",work));
     }
 
     @AfterEach void close() {
@@ -659,6 +726,7 @@ class LifecycleMysqlIT {
             }
         }
         assertEquals("ARCHIVED",conference.selectById(2L).getCurrentState());
+        verifyShifts(members);
         assertEquals(5,db.queryForObject("SELECT COUNT(*) FROM conf_stage WHERE conference_id=2 AND stage_status='COMPLETED'",Integer.class));
         assertThrows(ClientException.class, () -> planner.apply(2,"1",new PlanService.Profile(4,past)));
         assertEquals(82,db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=1 AND task_status='COMPLETED'",Integer.class));

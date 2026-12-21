@@ -8,6 +8,7 @@ import ToolHistory from '../tools/ToolHistory.vue'
 import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
+import ShiftRoster from '../core/data/ShiftRoster.vue'
 import TaskInbox from '../core/workflow/TaskInbox.vue'
 import ReviewPanel from '../core/workflow/ReviewPanel.vue'
 import CollaborationPanel from '../core/workflow/CollaborationPanel.vue'
@@ -26,6 +27,7 @@ interface ConferenceInfo {
   meetingZone?: string
   organizer?: boolean
   staffManager?: boolean
+  shiftManager?: boolean
   dataAccess?: import('../core/conference').DataAccess
   currentUserId?: number
 }
@@ -804,6 +806,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         </div>
       </div>
       <div class="header-actions">
+        <ShiftRoster v-if="conferenceInfo?.shiftManager" :key="'shift-'+conferenceInfo.id" :conference-id="conferenceInfo.id"
+          :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'" :archived="conferenceInfo.currentState==='ARCHIVED'" />
         <TaskInbox v-if="conferenceInfo && conferenceInfo.currentState !== 'ARCHIVED'" ref="inbox"
           :key="conferenceInfo.id" :conference-id="conferenceInfo.id" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'" @open="openNotice" />
         <el-button :icon="Message" type="primary" @click="goMailReview">{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>

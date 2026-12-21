@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MyShifts from '../core/data/MyShifts.vue'
 import { reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Calendar, Delete, EditPen, Location, Plus } from '@element-plus/icons-vue'
@@ -237,6 +238,7 @@ onMounted(loadConferences)
     </header>
 
     <main class="portal-content">
+      <MyShifts />
       <el-skeleton v-if="loading" :rows="6" animated />
       <el-empty v-else-if="conferences.length === 0" description="暂无会议">
         <el-button :icon="Plus" type="primary" @click="openCreateDialog">创建第一个会议</el-button>

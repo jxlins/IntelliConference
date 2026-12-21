@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS conf_onsite_shift (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    conference_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    team VARCHAR(80) NOT NULL,
+    position_code VARCHAR(32) NOT NULL,
+    venue VARCHAR(120) NOT NULL,
+    starts_at DATETIME NOT NULL,
+    ends_at DATETIME NOT NULL,
+    instructions VARCHAR(1500) NOT NULL,
+    created_by BIGINT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_by BIGINT NULL,
+    revoked_at DATETIME NULL,
+    replaces_id BIGINT NULL,
+    KEY ix_shift_user (user_id,revoked_at,ends_at,starts_at),
+    KEY ix_shift_conference (conference_id,starts_at),
+    UNIQUE KEY uk_shift_replaced (replaces_id),
+    CHECK (starts_at < ends_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

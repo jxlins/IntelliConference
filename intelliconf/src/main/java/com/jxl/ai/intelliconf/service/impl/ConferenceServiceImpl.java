@@ -74,6 +74,7 @@ import static com.jxl.ai.intelliconf.common.constant.ConferenceStateConstant.PRE
 public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, ConferenceDO> implements ConferenceService {
 
     private final ConfLocalMapper confLocalMapper;
+    private final org.springframework.jdbc.core.JdbcTemplate db;
     private final com.jxl.ai.intelliconf.service.ConferenceMemberRoleService memberRoles;
     private final ConferencePermissionService conferencePermissionService;
     private final ConfMilestoneMapper confMilestoneMapper;
@@ -224,6 +225,8 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         if (baseMapper.update(update, updateWrapper) < 1) {
             throw new ServiceException("Failed to update conference important dates");
         }
+        com.jxl.ai.intelliconf.core.data.ShiftService.checkWindow(db,conference.getId(),
+                update.getConferenceStartDate(),update.getConferenceEndDate());
         if (hasPlan) {
             var stages = stageProvider.getObject();
             var plan = stages.generateStagePreview(conferenceKey).stream()
@@ -285,6 +288,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
             throw new ServiceException("会议不存在");
         }
 
+        memberRoles.requireMember(conferenceDO.getId(), UserContext.getUserId());
         LambdaQueryWrapper<ConfLocalDO> localWrapper = Wrappers.lambdaQuery(ConfLocalDO.class)
                 .eq(ConfLocalDO::getConferId, conferenceDO.getId())
                 .eq(ConfLocalDO::getDelFlag, 0);
@@ -297,6 +301,7 @@ public class ConferenceServiceImpl extends ServiceImpl<ConferenceMapper, Confere
         respDTO.setDataAccess(access);
         respDTO.setOrganizer(access.owner());
         respDTO.setStaffManager(memberRoles.canManageStaff(conferenceDO.getId(), actor));
+        respDTO.setShiftManager(respDTO.isStaffManager() || memberRoles.hasRole(conferenceDO.getId(),actor,"LOCAL_CHAIR"));
         if (actor != null && actor.matches("[0-9]{1,18}")) respDTO.setCurrentUserId(Long.valueOf(actor));
         if (confLocalDO != null) {
             respDTO.setProvince(confLocalDO.getProvince());

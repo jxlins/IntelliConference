@@ -95,6 +95,7 @@ public class ConferenceRespDTO {
     private String meetingZone;
     private Boolean organizer;
     private boolean staffManager;
+    private boolean shiftManager;
     private com.jxl.ai.intelliconf.core.data.DataAccess dataAccess;
     private Long currentUserId;
 
