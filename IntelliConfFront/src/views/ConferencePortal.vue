@@ -504,7 +504,10 @@ onMounted(loadConferences)
     flex-direction: column;
   }
 
+  .portal-content { padding:14px 10px }
+  .conference-grid { grid-template-columns:minmax(0,1fr) }
   .header-actions {
+    flex-wrap:wrap;
     width: 100%;
     justify-content: flex-start;
   }

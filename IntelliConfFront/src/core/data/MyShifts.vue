@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref,onMounted,onBeforeUnmount } from 'vue'
 import http from '../workflowHttp'
+import FieldDesk from './FieldDesk.vue'
 import { positions, states, shiftTime, type Shift } from './shifts'
 
 const shifts = ref<Shift[]>([])
@@ -58,6 +59,7 @@ onBeforeUnmount(() => {
       <p>{{ shiftTime(row.start) }} 至 {{ shiftTime(row.end) }}（{{ row.zone }}）</p>
       <div v-if="row.state==='ACTIVE'">{{ row.instructions }}</div>
       <small v-else>班次开始后显示工作说明</small>
+      <FieldDesk v-if="row.state==='ACTIVE'" :shift="row" />
     </article>
   </section>
 </template>

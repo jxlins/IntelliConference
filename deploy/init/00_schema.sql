@@ -1248,6 +1248,29 @@ CREATE TABLE IF NOT EXISTS conf_onsite_shift (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- END conf_onsite_shift.sql
 
+-- BEGIN conf_onsite_event.sql
+CREATE TABLE IF NOT EXISTS conf_onsite_event (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    conference_id BIGINT NOT NULL,
+    shift_id BIGINT NOT NULL,
+    request_id VARCHAR(64) NOT NULL,
+    kind VARCHAR(16) NOT NULL,
+    subject VARCHAR(160) NOT NULL,
+    note VARCHAR(500) NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    target_shift BIGINT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    claimed_by BIGINT NULL,
+    claimed_at DATETIME NULL,
+    finished_by BIGINT NULL,
+    finished_at DATETIME NULL,
+    result_note VARCHAR(500) NULL,
+    UNIQUE KEY uk_onsite_request (conference_id,shift_id,request_id),
+    KEY ix_onsite_target (conference_id,target_shift),
+    KEY ix_onsite_state (conference_id,state,shift_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- END conf_onsite_event.sql
+
 -- BEGIN conf_task_notice.sql
 CREATE TABLE IF NOT EXISTS conf_task_notice (
     conference_id BIGINT NOT NULL,

@@ -2,6 +2,8 @@ package com.jxl.ai.intelliconf.core.workflow;
 
 import cn.hutool.core.bean.BeanUtil;
 import com.jxl.ai.intelliconf.core.data.ShiftService;
+import com.jxl.ai.intelliconf.core.data.FieldService;
+import com.jxl.ai.intelliconf.core.data.FieldService.Entry;
 import com.jxl.ai.intelliconf.core.data.ShiftService.Assignment;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.extension.spring.MybatisSqlSessionFactoryBean;
@@ -150,6 +152,68 @@ class LifecycleMysqlIT {
         login("1");
     }
 
+    private void verifyField(ShiftService shifts,FieldService field,long id,java.time.LocalDateTime start,java.time.LocalDateTime end) {
+        login("1");
+        shifts.assign(30,"1",new Assignment("test3","A","SUPERVISOR","Hall",start,end,"watch",null));
+        shifts.assign(30,"1",new Assignment("test4","B","SUPERVISOR","Other",start,end,"other",null));
+        long boss=shifts.roster(30,"1").stream().filter(r->r.username().equals("test3")).findFirst().orElseThrow().id();
+        long other=shifts.roster(30,"1").stream().filter(r->r.username().equals("test4")).findFirst().orElseThrow().id();
+        db.update("""
+                INSERT INTO conf_program(conference_id,slot_no,title,room,speaker,chair,starts_at,ends_at,audience,outcome,memo,revision,changed_by)
+                VALUES (30,'A1','Test','Hall','speaker@example.org','chair@example.org',DATE_SUB(NOW(),INTERVAL 1 MINUTE),
+                DATE_ADD(NOW(),INTERVAL 5 MINUTE),'','PLANNED','',1,'1')
+                """);
+        login("90");
+        var fault=new Entry("fixture-issue-01","FAULT","audio","offline",null,null);
+        assertThrows(ClientException.class, () -> field.post(31,id,"90",fault));
+        field.post(30,id,"90",fault);
+        field.post(30,id,"90",fault);
+        var board=field.board(30,id,"90");
+        assertEquals(1,board.events().size());
+        long event=board.events().get(0).id();
+        assertThrows(ClientException.class, () -> field.post(30,id,"90",
+                new Entry("fixture-issue-01","CHECK","audio","changed input",null,null)));
+        field.post(30,id,"90",new Entry("fixture-check-01","CHECK","projector","OK",null,null));
+        field.post(30,id,"90",new Entry("fixture-issue-02","ISSUE","power","needs inspection",null,null));
+        assertEquals(3,field.board(30,id,"90").events().size());
+        assertTrue(board.slots().isEmpty());
+        assertThrows(ClientException.class, () -> field.board(31,id,"90"));
+        assertThrows(ClientException.class, () -> field.board(30,boss,"90"));
+        assertThrows(ClientException.class, () -> field.act(30,id,"90",event,"CLAIM",""));
+        assertThrows(ClientException.class, () -> field.post(30,id,"90",new Entry("fixture-wrong-01","HANDOFF","next","notes",other,null)));
+        field.post(30,id,"90",new Entry("fixture-handover","HANDOFF","next","notes",boss,null));
+        var report=new Entry("fixture-report01","PRESENTED","A1","chair confirmed",null,1);
+        assertThrows(ClientException.class, () -> field.post(30,id,"90",report));
+        login("4");
+        assertTrue(field.board(30,other,"4").events().isEmpty());
+        assertThrows(ClientException.class, () -> field.act(30,other,"4",event,"CLAIM",""));
+        assertThrows(ClientException.class, () -> field.post(30,other,"4",report));
+        login("3");
+        var team=field.board(30,boss,"3");
+        assertEquals(1,team.slots().size());
+        long handoff=team.events().stream().filter(e->e.kind().equals("HANDOFF")).findFirst().orElseThrow().id();
+        login("90");
+        assertThrows(ClientException.class, () -> field.act(30,id,"90",handoff,"ACK","wrong receiver"));
+        login("3");
+        assertThrows(ClientException.class, () -> field.act(30,boss,"3",event,"RESOLVE","not claimed"));
+        field.act(30,boss,"3",handoff,"ACK","received");
+        assertThrows(ClientException.class, () -> field.act(30,boss,"3",handoff,"ACK","again"));
+        field.act(30,boss,"3",event,"CLAIM","");
+        field.act(30,boss,"3",event,"RESOLVE","fixed");
+        assertThrows(ClientException.class, () -> field.act(30,boss,"3",event,"RESOLVE","again"));
+        assertThrows(ClientException.class, () -> field.post(30,boss,"3",
+                new Entry("fixture-stale-01","PRESENTED","A1","old",null,0)));
+        db.update("UPDATE conf_program SET starts_at=DATE_ADD(NOW(),INTERVAL 3 MINUTE) WHERE conference_id=30");
+        assertThrows(ClientException.class, () -> field.post(30,boss,"3",report));
+        db.update("UPDATE conf_program SET starts_at=DATE_SUB(NOW(),INTERVAL 1 MINUTE) WHERE conference_id=30");
+        field.post(30,boss,"3",report);
+        field.post(30,boss,"3",report);
+        assertEquals("speaker@example.org",db.queryForObject("SELECT presented_by FROM conf_program WHERE conference_id=30",String.class));
+        assertThrows(ClientException.class, () -> field.post(30,boss,"3",new Entry("fixture-report02","ABSENT","A1","changed",null,1)));
+        login("90");
+        assertTrue(field.board(30,id,"90").events().stream().anyMatch(e->"fixed".equals(e.result())));
+    }
+
     private void verifyShifts(ConferenceMemberRoleServiceImpl members) {
         var shifts=new ShiftService(db,members);
         var start=java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Shanghai")).withSecond(0).withNano(0).minusMinutes(5);
@@ -189,6 +253,8 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> new Collaboration(db,members).board(30L,null,"90"));
         assertEquals(2,shifts.mine("90").size());
         assertEquals("test equipment",shifts.detail(30,id,"90").instructions());
+        var field=new FieldService(db,shifts);
+        verifyField(shifts,field,id,start,end);
         assertNull(shifts.mine("90").get(1).instructions());
         assertThrows(ClientException.class, () -> shifts.detail(31,next,"90"));
         assertThrows(ClientException.class, () -> shifts.detail(31,id,"90"));
@@ -198,13 +264,16 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> shifts.detail(30,id,"1"));
         assertThrows(ClientException.class, () -> shifts.revoke(31,id,"1"));
         shifts.assign(30,"1",new Assignment("test2","B","TECH","Office",start,end,"handover",id));
-        long replacement=shifts.roster(30,"1").stream().filter(r->r.id()!=id).findFirst().orElseThrow().id();
+        long replacement=shifts.roster(30,"1").stream().filter(r->r.username().equals("test2")).findFirst().orElseThrow().id();
         login("90");
         assertThrows(ClientException.class, () -> shifts.detail(30,id,"90"));
+        assertThrows(ClientException.class, () -> field.board(30,id,"90"));
         login("2");
         assertEquals("handover",shifts.detail(30,replacement,"2").instructions());
         db.update("UPDATE conf_onsite_shift SET ends_at=NOW() WHERE id=?",replacement);
         assertThrows(ClientException.class, () -> shifts.detail(30,replacement,"2"));
+        assertThrows(ClientException.class, () -> field.post(30,replacement,"2",
+                new Entry("expire-test-0001","ISSUE","audio","offline",null,null)));
         login("1");
         shifts.revoke(31,next,"1");
         login("90");
