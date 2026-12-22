@@ -42,7 +42,7 @@ const deletingMap = ref<Record<string, boolean>>({})
 const dialogVisible = ref(false)
 const submitting = ref(false)
 const formRef = ref<FormInstance>()
-const setupGuidePrefix = 'conference-setup-guided:'
+const mode = ref('ONSITE')
 
 const conferenceForm = reactive({
   title: '',
@@ -130,9 +130,7 @@ async function loadConferences() {
 }
 
 function enterConference(conf: Conference) {
-  const setupGuided = localStorage.getItem(`${setupGuidePrefix}${conf.shortName}`) === '1'
-  if (conf.currentState !== 'ARCHIVED' && conf.setupStatus !== 'TASK_GENERATED' && !setupGuided) {
-    localStorage.setItem(`${setupGuidePrefix}${conf.shortName}`, '1')
+  if (conf.organizer && conf.currentState !== 'ARCHIVED' && conf.setupStatus !== 'TASK_GENERATED') {
     router.push(conferenceLocation('ConferenceSetup', conf.shortName))
     return
   }
@@ -147,7 +145,13 @@ function goElectronicSeal() {
   router.push('/electronic-seal')
 }
 
+function setStartDate(date: string) {
+  if (!conferenceForm.endTime) conferenceForm.endTime = date
+  conferenceForm.startTime = date
+}
+
 function resetForm() {
+  mode.value = 'ONSITE'
   formRef.value?.resetFields()
   Object.assign(conferenceForm, {
     title: '',
@@ -163,7 +167,7 @@ function resetForm() {
 }
 
 async function submitConference() {
-  if (!formRef.value) return
+  if (!formRef.value || submitting.value) return
   await formRef.value.validate(async (valid) => {
     if (!valid) return
     if (new Date(conferenceForm.endTime) < new Date(conferenceForm.startTime)) {
@@ -175,17 +179,17 @@ async function submitConference() {
     try {
       const response = await http.post('/api/intelli-conf/v1/conference', {
         ...conferenceForm,
+        ...(mode.value === 'ONLINE' ? { country:'', province:'', city:'', address:'' } : {}),
         title: conferenceForm.title.trim(),
         shortName: conferenceForm.shortName.trim(),
         description: conferenceForm.description.trim() || undefined,
       })
       if (isSuccess(response.data)) {
-        ElMessage.success('会议创建成功，请继续完善重要日期')
-        dialogVisible.value = false
         const shortName = conferenceForm.shortName.trim()
-        localStorage.setItem(`${setupGuidePrefix}${shortName}`, '1')
-        await loadConferences()
-        router.push(conferenceLocation('ConferenceSetup', shortName))
+        const initialMode = mode.value
+        ElMessage.success('会议已创建，接下来选择需要的服务')
+        dialogVisible.value = false
+        await router.push(conferenceLocation('ConferenceSetup', shortName, { mode: initialMode }))
         return
       }
       ElMessage.error(response.data?.message || '创建会议失败')
@@ -303,7 +307,7 @@ onBeforeUnmount(() => {
 
             <div class="card-footer">
               <el-button type="primary" class="enter" @click="enterConference(conf)">
-                {{ conf.currentState === 'ARCHIVED' ? '查看归档' : conf.setupStatus === 'TASK_GENERATED' ? '进入工作台' : '继续设置' }} →
+                {{ conf.currentState === 'ARCHIVED' ? '查看归档' : conf.setupStatus === 'TASK_GENERATED' || !conf.organizer ? '进入工作台' : '继续设置' }} →
               </el-button>
               <el-button
                 v-if="conf.organizer"
@@ -333,22 +337,31 @@ onBeforeUnmount(() => {
 
     <el-dialog
       v-model="dialogVisible"
-      title="创建会议"
+      title="创建会议 · 基本信息"
       width="min(640px, 94vw)"
       :close-on-click-modal="false"
+      :show-close="!submitting" :close-on-press-escape="!submitting"
       @closed="resetForm"
     >
-      <el-form ref="formRef" :model="conferenceForm" :rules="rules" label-width="96px">
+      <el-form ref="formRef" :model="conferenceForm" :rules="rules" label-position="top" :disabled="submitting" scroll-to-error @submit.prevent="submitConference">
+        <p class="guide">先创建会议，再选择服务、安排日期。核对方案后才会生成任务。</p>
+        <el-form-item label="举办方式">
+          <el-radio-group v-model="mode">
+            <el-radio-button value="ONSITE">线下</el-radio-button>
+            <el-radio-button value="ONLINE">线上</el-radio-button>
+            <el-radio-button value="HYBRID">混合</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
         <el-form-item label="会议名称" prop="title">
-          <el-input v-model="conferenceForm.title" placeholder="例如：IntelliConf 2026" clearable />
+          <el-input v-model.trim="conferenceForm.title" placeholder="例如 2027 未来教育论坛" clearable />
         </el-form-item>
         <el-form-item label="会议简称" prop="shortName">
-          <el-input v-model="conferenceForm.shortName" placeholder="例如：ICAI-2026" clearable />
+          <el-input v-model.trim="conferenceForm.shortName" placeholder="例如 FEF-2027，限 2 至 30 个字母、数字或短横线" clearable />
         </el-form-item>
         <el-row :gutter="16">
           <el-col :span="12">
             <el-form-item label="开始日期" prop="startTime">
-              <el-date-picker v-model="conferenceForm.startTime" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+              <el-date-picker :model-value="conferenceForm.startTime" @update:model-value="setStartDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
             </el-form-item>
           </el-col>
           <el-col :span="12">
@@ -357,31 +370,34 @@ onBeforeUnmount(() => {
             </el-form-item>
           </el-col>
         </el-row>
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="国家/地区">
-              <el-input v-model="conferenceForm.country" clearable />
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="省份">
-              <el-input v-model="conferenceForm.province" clearable />
-            </el-form-item>
-          </el-col>
-        </el-row>
-        <el-form-item label="城市" prop="city">
-          <el-input v-model="conferenceForm.city" placeholder="会议举办城市" clearable />
-        </el-form-item>
-        <el-form-item label="详细地址">
-          <el-input v-model="conferenceForm.address" placeholder="可选" clearable />
-        </el-form-item>
+        <template v-if="mode !== 'ONLINE'">
+          <el-row :gutter="16">
+            <el-col :span="12">
+              <el-form-item label="国家/地区">
+                <el-input v-model="conferenceForm.country" clearable />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="省份">
+                <el-input v-model="conferenceForm.province" clearable />
+              </el-form-item>
+            </el-col>
+          </el-row>
+          <el-form-item label="城市" prop="city">
+            <el-input v-model.trim="conferenceForm.city" placeholder="会议举办城市" clearable />
+          </el-form-item>
+          <el-form-item label="详细地址">
+            <el-input v-model="conferenceForm.address" placeholder="可选" clearable />
+          </el-form-item>
+        </template>
+        <p v-else class="guide">线上会议无需填写举办城市或现场地址。</p>
         <el-form-item label="会议简介">
           <el-input v-model="conferenceForm.description" type="textarea" :rows="4" maxlength="500" show-word-limit />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button :disabled="submitting" @click="dialogVisible = false">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitConference">创建并初始化</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitConference">创建并选择服务 →</el-button>
       </template>
     </el-dialog>
   </div>
@@ -403,6 +419,7 @@ h1 { font-size:18px; margin:0; border-left:1px solid #dae2ea; padding-left:12px 
 .conference-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:18px }
 .conference-card { display:flex; flex-direction:column; gap:16px; padding:22px; background:white;
   border-radius:14px; border:1px solid #dfe6ef; box-shadow:0 4px 14px #12324a08; overflow-wrap:anywhere }
+.guide { color:#52657b; margin:0 0 16px; line-height:1.6 }
 .phase { font-size:14px; color:#087568; font-weight:600 }
 .enter { min-height:44px }
 .card-head,.card-footer,.card-meta div { display:flex; align-items:center; gap:8px }

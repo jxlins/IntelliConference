@@ -37,7 +37,6 @@ const rules: FormRules = {
   shortName: [{ required: true, message: '会议简称不能为空', trigger: 'blur' }],
   startTime: [{ required: true, message: '请选择会议开始日期', trigger: 'change' }],
   endTime: [{ required: true, message: '请选择会议结束日期', trigger: 'change' }],
-  city: [{ required: true, message: '请输入举办城市', trigger: 'blur' }],
   contactEmail: [
     { required: true, message: '请输入联系邮箱', trigger: 'blur' },
     { type: 'email', message: '请输入正确的邮箱地址', trigger: 'blur' },
@@ -75,7 +74,7 @@ async function loadConferenceDetail() {
     form.coOriganizer = data.coOriganizer || ''
     form.startTime = data.startTime || ''
     form.endTime = data.endTime || ''
-    form.country = data.country || '中国'
+    form.country = data.country || ''
     form.province = data.province || ''
     form.city = data.city || ''
     form.address = data.address || ''
@@ -197,7 +196,7 @@ onMounted(loadConferenceDetail)
           </el-col>
           <el-col :xs="24" :md="8">
             <el-form-item label="城市" prop="city">
-              <el-input v-model="form.city" />
+              <el-input v-model="form.city" placeholder="线上会议可留空" />
             </el-form-item>
           </el-col>
           <el-col :xs="24">
