@@ -11,9 +11,22 @@ const app = readFileSync('dist/index.html', 'utf8')
 const dateAfter = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
 const conferences = ['A', 'B'].map((shortName, i) => ({
   id: String(i + 1), title: i ? '城市设计研讨会' : '未来教育论坛', shortName, staffManager: !i,
+  currentState:'PREPARING', meetingZone:'Asia/Shanghai',
   organizer: !i, setupStatus: 'TASK_GENERATED', startTime: dateAfter(i ? -12 : 7),
   endTime: dateAfter(i ? -10 : 9), city: i ? '苏州' : '杭州',
   dataAccess: { operations: [], programRead: !i, paperRead: !i },
+}))
+const tasks = [
+  {taskName:'核对主旨报告人',personalState:'ASSIGNED',taskStatus:'REJECTED',reviewComment:'请补充报告题目',days:-1},
+  {taskName:'审核嘉宾名单',personalState:'REVIEW',taskStatus:'PENDING_REVIEW',days:1},
+  {taskName:'接收出版材料',personalState:'WAIT_DEPENDENCY',days:-2},
+  {taskName:'检查分会场',days:3},
+  {taskName:'预订会场',taskStatus:'COMPLETED',days:-6},
+  {taskName:'取消的安排',taskStatus:'CANCELLED',days:-9},
+].map((item,i) => ({
+  taskId:i+1, stageId:1, principalRole:'SECRETARY', taskStatus:'IN_PROGRESS',
+  plannedEndTime:dateAfter(item.days)+' 12:00:00', principalUserId:i===3 ? null : 10,
+  principalName:i===3 ? '' : '会务组', ...item,
 }))
 
 // Runs in the parent of the app frame, so a route change keeps the test alive.
@@ -71,6 +84,8 @@ async function exercise() {
   await wait(() => get('.identity strong')?.textContent === '城市设计研讨会' && link('tools'), 'switch')
   if (frame.contentWindow.location.search !== '?confId=B' || link('program') || link('conference-setup')
       || link('papers') || get('.choice') || doc().documentElement.scrollWidth > +frame.width) throw Error('isolation or layout')
+  await wait(() => get('.personal .el-empty'), 'empty personal view')
+  if (get('.console-main').innerText.includes('会议概览') || button('办会方案')) throw Error('manager controls leaked')
   frame.src = '/certificate-download?confId=B'
   await wait(() => frame.contentWindow.location.pathname === '/certificate-download' &&
     get('#app')?.hasAttribute('data-v-app') && !get('#meeting-nav'), 'standalone page')
@@ -137,12 +152,40 @@ async function exercise() {
   })
   await click('注册')
   await wait(() => get('.identity strong')?.textContent === '未来教育论坛', 'invite acceptance')
+  await click('重新加载')
+  await wait(() => get('.personal .first h3')?.innerText === '核对主旨报告人', 'first actionable task')
+  const fits = () => get('.content').scrollWidth <= get('.content').clientWidth
+  if (!fits() || get('.personal').innerText.includes('检查分会场') || !get('.personal').innerText.includes('请补充报告题目'))
+    throw Error('personal scope or layout')
+  get('.choices .waiting').click()
+  await wait(() => get('.personal article h3')?.innerText === '接收出版材料', 'dependency filter')
+  if (get('.personal .first') || !button('查看详情')) throw Error('blocked task recommended')
+  get('.choices .review').click()
+  await wait(() => button('去审核'), 'review action')
+  get('.work-views .el-radio-button:last-child').click()
+  await wait(() => get('.overview')?.innerText.includes('1 / 5'), 'progress excludes cancelled')
+  if (!fits() || !get('.attention')?.innerText.includes('2 项逾期')) throw Error('overview risk or width')
+  get('.attention').click()
+  await wait(() => doc().querySelectorAll('.task-row').length === 2, 'overdue shortcut')
+  get('.metric-card:nth-child(3)').click()
+  await wait(() => button('指派') && doc().querySelectorAll('.task-row').length === 1, 'unassigned')
+  get('.metric-card:last-child').click()
+  await wait(() => get('.task-row')?.innerText.includes('审核嘉宾名单'), 'task review shortcut')
+  get('.work-views .el-radio-button:first-child').click()
+  await wait(() => button('去审核') && get('.choices .review').getAttribute('aria-pressed') === 'true', 'personal filter preserved')
+  frame.src = '/dashboard?confId=ARCHIVE'
+  await wait(() => get('.overview')?.innerText.includes('已归档'), 'archive')
+  if (get('.personal') || button('办会方案') || button('指派') || get('.attention')) throw Error('archive controls')
+  frame.src = '/dashboard?confId=B'
+  await wait(() => get('.personal .el-empty'), 'clear previous meeting')
+  if (doc().body.innerText.includes('审核嘉宾名单')) throw Error('previous meeting tasks leaked')
   document.body.textContent = 'PASS'
 }
 
 let failList = true
 let failPortal = true
 let failLogin = true
+let failTasks = true
 let pending
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
@@ -162,6 +205,19 @@ const server = createServer((req, res) => {
   }
   if (path.startsWith('/api/') || path.startsWith('/invitation/')) {
     res.setHeader('Content-Type', 'application/json')
+    if (path.endsWith('/conference/ARCHIVE')) return res.end(JSON.stringify({code:'0',data:{
+      ...conferences[0],currentState:'ARCHIVED',shortName:'ARCHIVE',id:'4',
+    }}))
+    if (path.endsWith('/4/tasks/generated')) return res.end(JSON.stringify({code:'0',data:[tasks[3]]}))
+    if (path.endsWith('/1/tasks/generated')) {
+      const response = failTasks ? {code:'1',message:'测试加载失败'} : {code:'0',data:tasks}
+      failTasks = false
+      return res.end(JSON.stringify(response))
+    }
+    if (path.endsWith('/subtasks')) return res.end(JSON.stringify({code:'0',data:{items:[],transfers:[],people:[]}}))
+    if (path.endsWith('/A/stages')) return res.end(JSON.stringify({code:'0',data:[
+      {id:1,stageCode:'PREP',stageOrder:1,stageName:'会务准备',stageStatus:'IN_PROGRESS'},
+    ]}))
     if (path.endsWith('/conference/DEMO')) {
       return res.end(JSON.stringify({code:'0', data:{title:'测试线上论坛',shortName:'DEMO',id:'3',
         createTime:'2027-01-01 12:00:00',startTime:'2028-06-01',endTime:'2028-06-01',staffManager:true}}))
@@ -218,6 +274,7 @@ try {
     failList = true
     failPortal = true
     failLogin = true
+    failTasks = true
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [

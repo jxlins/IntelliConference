@@ -10,7 +10,7 @@ export interface PersonalTask {
 }
 
 export const filters = {
-  all: '全部', today: '今日待办', overdue: '已逾期', review: '待我审核',
+  all: '全部', ready: '可处理', due: '今日截止', overdue: '已逾期', review: '待我审核',
   returned: '被退回', waiting: '等待中', upcoming: '未开始',
 }
 export type Filter = keyof typeof filters
@@ -36,19 +36,22 @@ export function personalRows<T extends PersonalTask>(tasks: T[], now: number, zo
     const waiting = state === 'WAIT_REVIEW' || state === 'WAIT_DEPENDENCY'
     const review = state === 'REVIEW'
     const upcoming = !review && !waiting && start > now
+    const actionable = !waiting && !upcoming
     const tags: Filter[] = ['all']
+    if (actionable) tags.push('ready')
+    if (dueToday) tags.push('due')
     if (overdue) tags.push('overdue')
     if (returned) tags.push('returned')
     if (review) tags.push('review')
     else if (waiting) tags.push('waiting')
     else if (upcoming) tags.push('upcoming')
-    else if (!overdue) tags.push('today')
     const hint = state === 'WAIT_REVIEW' ? '已提交，等待其他审核人确认'
       : state === 'WAIT_DEPENDENCY' ? '等待前置任务完成或等待期结束'
       : review ? (task.completedByName || '负责人') + ' 已提交，待你审核'
       : upcoming ? '尚未到计划开始时间' : returned ? '请按审核意见修改' : '由我负责'
-    const priority = waiting ? 5 : upcoming ? 6 : overdue ? 0 : returned ? 1 : review ? 2 : dueToday ? 3 : 4
-    return [{ task, tags, overdue, dueToday, returned, waiting, upcoming, review, hint, priority,
+    const priority = waiting ? 5 : upcoming ? 6 : overdue ? 0 : dueToday ? 1 : returned ? 2 : review ? 3 : 4
+    const action = !actionable ? '查看详情' : review ? '去审核' : returned ? '修改提交' : '去处理'
+    return [{ task, tags, overdue, dueToday, returned, waiting, upcoming, review, hint, priority, actionable, action,
       sortTime: upcoming ? start : Number.isFinite(due) ? due : Infinity }]
   }).sort((a,b) => a.priority - b.priority || a.sortTime - b.sortTime || a.task.taskId - b.task.taskId)
 }

@@ -21,6 +21,8 @@ interface ConferenceInfo {
   shortName: string
   currentState: string
   setupStatus?: string
+  startTime?: string
+  endTime?: string
   city?: string
   country?: string
   createUser?: string
@@ -162,9 +164,14 @@ const statusMap: Record<string, { label: string; type: 'success' | 'warning' | '
 
 const pendingReviewCount = ref<number | null>(null)
 const personal = ref(true)
+const collaborationCount = ref<number>()
+function showCollaboration() {
+  document.querySelector('.console-main .collab')?.scrollIntoView({block:'center'})
+}
 const loadError = ref('')
-const showPersonal = computed(() => personal.value && conferenceInfo.value?.setupStatus === 'TASK_GENERATED'
+const hasWorkViews = computed(() => conferenceInfo.value?.setupStatus === 'TASK_GENERATED'
   && conferenceInfo.value.currentState !== 'ARCHIVED')
+const showPersonal = computed(() => personal.value && hasWorkViews.value)
 function taskContext(task: TaskInfo) {
   return [stages.value.find(stage => stage.id === task.stageId)?.stageName, roleLabel(task.principalRole)].filter(Boolean).join(' · ')
 }
@@ -183,7 +190,7 @@ const assigneeFilter = ref('')
 type TaskFilter = 'PENDING_REVIEW' | 'CURRENT' | 'OVERDUE' | 'UNASSIGNED' | 'FUTURE' | 'COMPLETED' | 'ALL'
 const taskFilter = ref<TaskFilter>('CURRENT')
 const filterLabels: Record<TaskFilter, string> = {
-  PENDING_REVIEW: '待审核', CURRENT: '当前待办', OVERDUE: '逾期事务', UNASSIGNED: '待指派', FUTURE: '后续计划', COMPLETED: '已完成', ALL: '全部事务',
+  PENDING_REVIEW: '待审核', CURRENT: '当前待办', OVERDUE: '逾期任务', UNASSIGNED: '待指派', FUTURE: '后续计划', COMPLETED: '已完成', ALL: '全部任务',
 }
 const roleLabels: Record<string, string> = {
   GENERAL_CHAIR: '大会主席', PROGRAM_CHAIR: '程序委员会主席', PUBLICATION_CHAIR: '出版主席',
@@ -201,6 +208,12 @@ function isFuture(task: TaskInfo) {
   return isOpen(task) && !['IN_PROGRESS', 'PROCESSING', 'REJECTED', 'FAILED'].includes(task.taskStatus || '')
     && timestamp(task.plannedStartTime) > now.value
 }
+function taskAction(task: TaskInfo) {
+  if (!hasWorkViews.value || !isOpen(task)) return '查看详情'
+  if (task.personalState === 'REVIEW') return '去审核'
+  if (task.personalState === 'ASSIGNED' && !isFuture(task)) return '去处理'
+  return '查看详情'
+}
 const activeStages = computed(() => stages.value.filter(s => s.stageStatus === 'IN_PROGRESS'))
 const stageSummary = computed(() => activeStages.value.map(s => s.stageName).join('、')
   || (stages.value.length && stages.value.every(s => ['COMPLETED', 'CANCELLED'].includes(s.stageStatus))
@@ -211,9 +224,25 @@ const currentTaskCount = computed(() => tasks.value.filter(t => isOpen(t) && !is
 const futureTaskCount = computed(() => tasks.value.filter(isFuture).length)
 const unassignedTaskCount = computed(() => tasks.value.filter(t => isOpen(t) && !t.principalUserId).length)
 const overdueTaskCount = computed(() => tasks.value.filter(isOverdue).length)
+const taskTotal = computed(() => tasks.value.filter(t => t.taskStatus !== 'CANCELLED').length)
 const overallProgress = computed(() => {
-  const count = tasks.value.filter(t => t.taskStatus !== 'CANCELLED').length
-  return count ? Math.round(allCompletedTaskCount.value / count * 100) : 0
+  if (!taskTotal.value) return 0
+  return Math.floor(allCompletedTaskCount.value / taskTotal.value * 100)
+})
+const reviewCount = computed(() => tasks.value.filter(t => t.taskStatus === 'PENDING_REVIEW').length)
+const metrics = computed(() => [
+  { filter:'CURRENT', count:currentTaskCount.value, hint:'已开始或到期，含逾期' },
+  { filter:'OVERDUE', count:overdueTaskCount.value, hint:'按截止时间核对' },
+  { filter:'UNASSIGNED', count:unassignedTaskCount.value, hint:'含尚未开始的任务' },
+  { filter:'PENDING_REVIEW', count:reviewCount.value, hint:'已提交，等待审核' },
+] as const)
+const attention = computed<{filter:TaskFilter; text:string} | undefined>(() => {
+  if (overdueTaskCount.value) return {filter:'OVERDUE', text:`核对 ${overdueTaskCount.value} 项逾期任务`}
+  if (canAssignFromList.value && unassignedTaskCount.value)
+    return {filter:'UNASSIGNED', text:`为 ${unassignedTaskCount.value} 项任务安排负责人`}
+  if (reviewCount.value) return {filter:'PENDING_REVIEW', text:`查看 ${reviewCount.value} 项待审核任务`}
+  if (unassignedTaskCount.value) return {filter:'UNASSIGNED', text:'查看尚未指派的任务'}
+  return undefined
 })
 const nextDueTask = computed(() => tasks.value.filter(t => isOpen(t) && timestamp(t.plannedEndTime) >= now.value)
   .slice().sort((a, b) => timestamp(a.plannedEndTime) - timestamp(b.plannedEndTime))[0] || null)
@@ -260,7 +289,8 @@ function applyTaskFilter(filter: TaskFilter) {
   selectedStageId.value = null
   taskKeyword.value = ''
   assigneeFilter.value = ''
-  taskSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  taskSection.value?.querySelector('.task-list')?.scrollTo(0,0)
+  taskSection.value?.scrollIntoView({ block:'start' })
 }
 function resetTaskFilters() { applyTaskFilter('ALL') }
 function goMailReview() {
@@ -323,8 +353,8 @@ function formatDate(value?: string) {
 
 function formatDateTime(value?: string) {
   if (!value) return '暂无'
-  const zone = conferenceInfo.value?.meetingZone
-  if (!zone || !Number.isFinite(timestamp(value))) return value.replace('T', ' ').slice(0, 19)
+  const zone = conferenceInfo.value?.meetingZone || 'Asia/Shanghai'
+  if (!Number.isFinite(timestamp(value))) return value.replace('T', ' ').slice(0, 19)
   return new Intl.DateTimeFormat('sv-SE', { timeZone:zone, dateStyle:'short', timeStyle:'medium' }).format(timestamp(value))
 }
 
@@ -366,7 +396,7 @@ async function loadDashboard() {
 
     conferenceInfo.value = conferenceResp.data.data
     selectedStageId.value = null
-    taskFilter.value = 'CURRENT'
+    taskFilter.value = conferenceInfo.value?.currentState === 'ARCHIVED' ? 'ALL' : 'CURRENT'
     taskKeyword.value = ''
     assigneeFilter.value = ''
 
@@ -437,7 +467,7 @@ async function openNotice(id:number,kind:string) {
     personal.value = true
     workRevision.value++
     await nextTick()
-    document.querySelector('.console-main .collab')?.scrollIntoView({block:'center'})
+    showCollaboration()
     return
   }
   try {
@@ -779,8 +809,10 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
     <header class="console-header">
       <div class="header-left">
         <div class="title-block">
-          <h1 :title="conferenceInfo?.title">{{ conferenceInfo?.shortName || '会议工作台' }} · 工作台</h1>
-          <p class="conference-fullname">{{ conferenceInfo?.title }}</p>
+          <h1>{{ conferenceInfo?.title || '会议工作台' }}</h1>
+          <p class="conference-fullname" v-if="conferenceInfo">
+            {{ [conferenceInfo.city, conferenceInfo.startTime, conferenceInfo.endTime && conferenceInfo.startTime !== conferenceInfo.endTime ? '至 ' + conferenceInfo.endTime : ''].filter(Boolean).join(' ') }}
+          </p>
           <div class="meta-row">
             <el-tag v-if="conferenceInfo" :type="getStatusInfo(conferenceInfo.currentState).type" size="small">{{ getStatusInfo(conferenceInfo.currentState).label }}</el-tag>
             <span>{{ stageSummary }}</span>
@@ -793,7 +825,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         <TaskInbox v-if="conferenceInfo && conferenceInfo.currentState !== 'ARCHIVED'" ref="inbox"
           :key="conferenceInfo.id" :conference-id="conferenceInfo.id" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'" @open="openNotice" />
         <el-button :icon="Message" type="primary" @click="goMailReview">{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
-        <el-button v-if="canAssignFromList" :icon="Setting" @click="goSetup">流程设置</el-button>
+        <el-button v-if="canAssignFromList" :icon="Setting" @click="goSetup">办会方案</el-button>
       </div>
     </header>
 
@@ -802,42 +834,59 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         <el-button @click="loadDashboard">重新加载</el-button>
       </el-alert>
       <template v-else-if="conferenceInfo">
-      <div v-if="conferenceInfo.setupStatus === 'TASK_GENERATED' && conferenceInfo.currentState !== 'ARCHIVED'" class="work-views">
+      <div v-if="hasWorkViews" class="work-views">
         <el-radio-group v-model="personal" aria-label="工作台视图">
           <el-radio-button :value="true">我的工作</el-radio-button>
-          <el-radio-button :value="false">{{ canAssignFromList ? '会议总览' : '任务与时间轴' }}</el-radio-button>
+          <el-radio-button :value="false">{{ canAssignFromList ? '会议概览' : '任务与时间轴' }}</el-radio-button>
         </el-radio-group>
       </div>
-      <CollaborationPanel v-if="showPersonal" :key="workRevision" :conference-id="conferenceInfo.id" />
-      <PersonalWork v-if="showPersonal" :tasks="tasks" :now="now" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'"
-        :format-time="formatDateTime" :context="taskContext" @open="openTaskDetail" @refresh="refreshPersonal" />
-      <template v-else>
-      <section class="metric-grid" aria-label="事务快捷筛选">
-        <button type="button" class="metric-card" :class="{ selected: taskFilter === 'CURRENT' && selectedStageId === null }" @click="applyTaskFilter('CURRENT')">
-          <span>当前待办</span><strong>{{ currentTaskCount }}</strong><small>已到开始时间，含逾期事务 →</small>
+      <div v-if="hasWorkViews" v-show="showPersonal">
+        <PersonalWork :tasks="tasks" :now="now" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'"
+          :collaboration="collaborationCount" :format-time="formatDateTime" :context="taskContext"
+          @open="openTaskDetail" @refresh="refreshPersonal" @collaborate="showCollaboration" />
+        <CollaborationPanel :key="workRevision" :conference-id="conferenceInfo.id" @pending="collaborationCount = $event" />
+      </div>
+      <template v-if="!showPersonal">
+      <section v-if="conferenceInfo.setupStatus !== 'TASK_GENERATED' && conferenceInfo.currentState !== 'ARCHIVED'" class="overview">
+        <div>
+          <h2>还差一步，生成会议任务</h2>
+          <p>{{ canAssignFromList ? '选择办会服务并核对日期，预览后再应用方案。' : '请等待会议负责人确认办会方案。' }}</p>
+        </div>
+        <el-button v-if="canAssignFromList" @click="goSetup">继续设置</el-button>
+      </section>
+      <section v-else class="overview" aria-label="会议进度">
+        <div class="progress-copy">
+          <h2>已完成 {{ allCompletedTaskCount }} / {{ taskTotal }} 项任务</h2>
+          <el-progress v-if="taskTotal" :percentage="overallProgress" color="#65ddc6" />
+          <p>仅统计你可见的任务，已取消的除外 · {{ conferenceInfo.meetingZone || 'Asia/Shanghai' }}</p>
+        </div>
+        <button v-if="conferenceInfo.currentState !== 'ARCHIVED' && attention" type="button"
+          class="attention" @click="applyTaskFilter(attention.filter)">
+          <small>建议先看</small>
+          <strong>{{ attention.text }} →</strong>
         </button>
-        <button type="button" class="metric-card danger" :class="{ selected: taskFilter === 'OVERDUE' && selectedStageId === null }" @click="applyTaskFilter('OVERDUE')">
-          <span>逾期事务</span><strong>{{ overdueTaskCount }}</strong><small>优先处理超期事项 →</small>
-        </button>
-        <button type="button" class="metric-card review-pending" @click="goMailReview">
-          <span>{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}</span><strong>{{ pendingReviewCount ?? '—' }}</strong><small>{{ pendingReviewCount === null ? '数量暂不可用，进入查看' : '审核后按计划发送' }} →</small>
-        </button>
-        <button type="button" class="metric-card" :class="{ selected: taskFilter === 'UNASSIGNED' && selectedStageId === null }" @click="applyTaskFilter('UNASSIGNED')">
-          <span>待指派</span><strong>{{ unassignedTaskCount }}</strong><small>未确认负责人，含后续计划 →</small>
+        <span v-else-if="conferenceInfo.currentState === 'ARCHIVED'">已归档 · 仅供查阅</span>
+        <span v-else>{{ taskTotal && taskTotal === allCompletedTaskCount ? '任务已全部完成' : '暂无逾期、待指派或待审核的任务' }}</span>
+      </section>
+      <section v-if="conferenceInfo.setupStatus === 'TASK_GENERATED'" class="metric-grid" aria-label="任务快捷筛选">
+        <button v-for="item in metrics" :key="item.filter" type="button" class="metric-card"
+          :class="{ selected: taskFilter === item.filter && selectedStageId === null && !assigneeFilter && !taskKeyword,
+            danger: item.filter === 'OVERDUE' && item.count > 0 }" @click="applyTaskFilter(item.filter)">
+          <span>{{ filterLabels[item.filter] }}</span><strong>{{ item.count }}</strong><small>{{ item.hint }} →</small>
         </button>
       </section>
 
-      <section class="workspace-grid">
-        <section ref="taskSection" class="progress-panel task-workspace" aria-label="事务列表">
+      <section v-if="conferenceInfo.setupStatus === 'TASK_GENERATED'" class="workspace-grid">
+        <section ref="taskSection" class="progress-panel task-workspace" aria-label="任务列表">
           <div class="panel-heading">
             <div><h2>{{ selectedStage?.stageName || filterLabels[taskFilter] }}</h2><p class="panel-subtitle">逾期优先，其次按截止时间排列 · 当前可见 {{ visibleTasks.length }} 项</p></div>
             <el-button text @click="loadDashboard">刷新</el-button>
           </div>
-          <div class="filter-tabs" aria-label="事务状态">
+          <div class="filter-tabs" aria-label="任务状态">
             <button v-for="(label, key) in filterLabels" :key="key" type="button" :class="{ active: taskFilter === key }" :aria-pressed="taskFilter === key" @click="taskFilter = key">{{ label }}<span v-if="key === 'FUTURE'"> {{ futureTaskCount }}</span></button>
           </div>
           <div class="task-filters">
-            <el-input v-model="taskKeyword" clearable placeholder="搜索事务、负责人或角色" aria-label="搜索事务" />
+            <el-input v-model="taskKeyword" clearable placeholder="搜索任务、负责人或角色" aria-label="搜索任务" />
             <el-select v-model="assigneeFilter" placeholder="全部负责人" clearable aria-label="筛选负责人">
               <el-option label="未指派" value="UNASSIGNED" />
               <el-option v-for="person in assigneeOptions" :key="person.value" :label="person.label" :value="person.value" />
@@ -855,7 +904,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
                   <el-tag size="small" :type="getTaskStatusType(task.taskStatus)" effect="light">{{ getTaskStatusLabel(task.taskStatus) }}</el-tag>
                   <el-tag v-if="isOverdue(task)" size="small" type="danger">已逾期</el-tag>
                 </div>
-                <p>{{ task.taskDesc || '暂无事务说明' }}</p>
+                <p>{{ task.taskDesc || '暂无任务说明' }}</p>
                 <div class="task-meta">
                   <span class="assignee" :class="{ unassigned: !task.principalUserId }">负责人：{{ task.principalName || '待指派' }}</span>
                   <span>{{ roleLabel(task.principalRole) }}</span>
@@ -866,11 +915,11 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
               </div>
               <div class="task-actions">
                 <el-button v-if="canAssignFromList && isOpen(task) && task.taskStatus !== 'PENDING_REVIEW'" size="small" @click="openTaskDetail(task)">{{ task.principalUserId ? '调整指派' : '指派' }}</el-button>
-                <el-button :type="isOpen(task) ? 'primary' : 'default'" size="small" @click="openTaskDetail(task)">{{ isOpen(task) ? '处理' : '查看' }}</el-button>
+                <el-button :type="taskAction(task) === '查看详情' ? 'default' : 'primary'" size="small" @click="openTaskDetail(task)">{{ taskAction(task) }}</el-button>
               </div>
             </article>
-            <el-empty v-if="!visibleTasks.length" :description="tasks.length ? '当前筛选下没有事务' : '会议任务尚未生成'">
-              <el-button v-if="tasks.length" @click="resetTaskFilters">查看全部事务</el-button>
+            <el-empty v-if="!visibleTasks.length" :description="tasks.length ? '当前筛选下没有任务' : '会议任务尚未生成'">
+              <el-button v-if="tasks.length" @click="resetTaskFilters">查看全部任务</el-button>
               <el-button v-else-if="canAssignFromList" type="primary" @click="goSetup">完善会议流程</el-button>
             </el-empty>
           </div>
@@ -888,11 +937,6 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             </button>
           </section>
           <section class="side-panel">
-            <div class="panel-heading compact"><h2>全局进度</h2><span>{{ allCompletedTaskCount }}/{{ tasks.filter(t => t.taskStatus !== 'CANCELLED').length }} 项</span></div>
-            <el-progress :percentage="overallProgress" color="#315fce" />
-            <p class="panel-subtitle">不含已取消事务</p>
-          </section>
-          <section class="side-panel">
             <h2>功能入口</h2>
             <button v-for="item in moduleCards" :key="item.key" type="button" class="module-card" :class="item.tone" @click="openModule(item.key)">
               <span class="module-icon"><el-icon><component :is="item.icon" /></el-icon></span><div><strong>{{ item.title }}</strong><p>{{ item.desc }}</p></div><i aria-hidden="true">→</i>
@@ -900,7 +944,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           </section>
           <section class="side-panel">
             <h2>近期动态</h2>
-            <p v-if="!taskActivityLogs.length" class="muted">暂无已结束事务</p>
+            <p v-if="!taskActivityLogs.length" class="muted">暂无已结束任务</p>
             <ol v-else class="activity-list"><li v-for="log in taskActivityLogs" :key="log.id">
               <strong>{{ log.title }}</strong><span>{{ getTaskStatusLabel(log.status) }} · {{ formatDateTime(log.time) }}</span>
             </li></ol>
@@ -908,9 +952,9 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
         </aside>
       </section>
 
-      <section class="timeline-panel">
+      <section v-if="stages.length || conferenceInfo.setupStatus === 'TASK_GENERATED'" class="timeline-panel">
         <div class="panel-heading">
-          <div><h2>全流程时间轴</h2><p class="panel-subtitle">点击阶段查看对应事务 · {{ conferenceInfo?.meetingZone || 'Asia/Shanghai' }}</p></div>
+          <div><h2>全流程时间轴</h2><p class="panel-subtitle">点击阶段查看对应任务 · {{ conferenceInfo?.meetingZone || 'Asia/Shanghai' }}</p></div>
           <el-button v-if="canAssignFromList" text type="primary" @click="goSetup">调整时间</el-button>
         </div>
         <el-empty v-if="!stages.length" description="尚未生成会议流程阶段" />
@@ -929,14 +973,14 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
       </template>
     </main>
 
-    <el-drawer v-model="taskDrawerVisible" size="min(560px, 100vw)" :title="activeTask?.taskName || '事务详情'">
+    <el-drawer v-model="taskDrawerVisible" size="min(560px, 100vw)" :title="activeTask?.taskName || '任务详情'">
       <div v-loading="taskDetailLoading" class="task-drawer">
         <template v-if="activeTask">
           <div class="drawer-meta">
             <el-tag :type="getTaskStatusType(activeTask.taskStatus)" effect="plain">{{ getTaskStatusLabel(activeTask.taskStatus) }}</el-tag>
             <el-tag effect="plain">{{ completionLabel(activeTask.completionType) }}</el-tag>
           </div>
-          <p class="drawer-desc">{{ activeTask.taskDesc || '暂无事务说明' }}</p>
+          <p class="drawer-desc">{{ activeTask.taskDesc || '暂无任务说明' }}</p>
           <el-button v-if="canAssignFromList && activeTask.principalUserId && activeTask.principalUserId !== conferenceInfo?.currentUserId
             && ['NOT_STARTED','IN_PROGRESS','REJECTED'].includes(activeTask.taskStatus || '')"
             type="primary" plain :loading="reminding" @click="remindLead">站内催办负责人</el-button>
@@ -1081,7 +1125,7 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
 </template>
 
 <style scoped>
-.console-page { min-height:100vh; background:#f4f7fb; color:#17243b; font-family:Inter, "Microsoft YaHei", system-ui, sans-serif; }
+.console-page { --el-color-primary:#087568; min-height:100vh; background:#f4f7fb; color:#17243b; font-family:Inter, "Microsoft YaHei", system-ui, sans-serif; }
 .console-page *, .console-page *::before, .console-page *::after { box-sizing:border-box; }
 .console-header { display:flex; align-items:center; justify-content:space-between; gap:24px; padding:20px 28px; background:#fff; border-bottom:1px solid #e2e8f0; }
 .header-left { display:flex; gap:18px; align-items:flex-start; min-width:0; }
@@ -1092,22 +1136,33 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
 .header-actions { display:flex; flex-shrink:0; gap:8px; align-items:center; flex-wrap:wrap; }
 .header-actions :deep(.el-button + .el-button) { margin-left:0; }
 .work-views { margin-bottom:16px }
+.work-views :deep(.el-radio-button__inner) { min-height:44px; display:flex; align-items:center }
 .console-main { max-width:1600px; padding:24px; margin:auto; }
+.overview { display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap;
+  background:linear-gradient(115deg,#102e45,#114c58); color:white; padding:22px; border-radius:16px; margin-bottom:16px }
+.overview h2 { margin:0 0 10px; font-size:20px }
+.overview p { margin:6px 0 0; color:#d5e7ee; font-size:13px }
+.progress-copy { flex:1 1 340px; max-width:590px }
+.overview :deep(.el-progress__text) { color:white }
+.overview :deep(.el-progress-bar__outer) { background:#ffffff38 }
+.attention { display:grid; gap:4px; text-align:left; font:inherit; color:#ffdc96; background:#ffffff10;
+  padding:12px 16px; border:1px solid #ffffff45; border-radius:10px; cursor:pointer }
+.attention small { color:white }
+.attention:hover { background:#ffffff20 }
+.title-block h1 { overflow-wrap:anywhere }
 .metric-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; margin-bottom:22px; }
 .metric-card { display:flex; flex-direction:column; gap:8px; padding:17px 20px; text-align:left; color:inherit; background:#fff; border:1px solid #dce4ef; border-radius:12px; cursor:pointer; font:inherit; transition:border-color .15s, background .15s; }
 .metric-card > span { color:#455671; font-size:14px; font-weight:600; }
 .metric-card > strong { font-size:30px; line-height:1.1; font-variant-numeric:tabular-nums; }
 .metric-card > small { font-size:12px; color:#596b83; line-height:1.4; }
-.metric-card:hover, .metric-card.selected { border-color:#315fce; background:#f0f5ff; }
+.metric-card:hover, .metric-card.selected { border-color:#087568; background:#edf8f6; }
 .metric-card.danger strong { color:#b5323a; }
 .metric-card.danger.selected { border-color:#b5323a; background:#fff5f5; }
-.metric-card.review-pending > span { color:#b5323a; }
-.metric-card.review-pending > strong { color:#b5323a; }
-.metric-card.review-pending.selected { border-color:#b5323a; background:#fff5f5; }
+
 button:focus-visible { outline:3px solid #315fce; outline-offset:3px; }
 .workspace-grid { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:22px; align-items:start; margin-bottom:22px; }
 .progress-panel, .side-panel, .timeline-panel { background:#fff; border:1px solid #dfe6f0; border-radius:14px; padding:22px; min-width:0; }
-.task-workspace { scroll-margin-top:16px; }
+.task-workspace { scroll-margin-top:84px; }
 .panel-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
 .panel-heading.compact { margin-bottom:12px; font-size:13px; color:#526077; }
 h2 { margin:0; font-size:17px; font-weight:700; }
@@ -1295,7 +1350,7 @@ h2 { margin:0; font-size:17px; font-weight:700; }
   .header-left { flex-direction:column; gap:6px; }
   .title-block h1 { font-size:20px; }
   .conference-fullname { margin:4px 0; font-size:12px; line-height:1.4; }
-  .header-actions { justify-content:flex-start; flex-wrap:nowrap; gap:6px; }
+  .header-actions { justify-content:flex-start; flex-wrap:wrap; gap:6px; }
   .header-actions :deep(.el-button) { padding:8px; font-size:12px; }
   .metric-card { padding:12px; gap:5px; }
   .metric-card > strong { font-size:26px; }
@@ -1308,5 +1363,11 @@ h2 { margin:0; font-size:17px; font-weight:700; }
   .task-meta { gap:3px 10px; }
   .drawer-actions { flex-wrap:wrap; }
   .drawer-grid { grid-template-columns:1fr; }
+}
+.filter-tabs button,.task-actions :deep(.el-button),.header-actions :deep(.el-button) { min-height:40px }
+@media(max-width:560px){
+  .overview { padding:16px; gap:12px }
+  .attention { width:100% }
+  .filter-tabs button,.task-actions :deep(.el-button),.header-actions :deep(.el-button) { min-height:44px }
 }
 </style>
