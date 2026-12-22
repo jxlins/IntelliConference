@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import ConferenceStage from '../components/ConferenceStage.vue'
 import axios from 'axios'
 import http from '../utils/http'
 import { conferenceLocation, safeRedirectTarget } from '../router/navigation'
@@ -47,36 +48,36 @@ const registerEmailReadonly = computed(() => !!inviteTokenInfo.value?.inviteeEma
 
 const validateRePassword = (_rule: unknown, value: string, callback: (error?: Error) => void) => {
   if (!value) {
-    callback(new Error('Please confirm your password'))
+    callback(new Error('请再次输入密码'))
     return
   }
   if (value !== registerForm.password) {
-    callback(new Error('Passwords do not match'))
+    callback(new Error('两次密码不一致'))
     return
   }
   callback()
 }
 
 const loginRules: FormRules = {
-  username: [{ required: true, message: 'Please enter username', trigger: 'blur' }],
-  password: [{ required: true, message: 'Please enter password', trigger: 'blur' }],
+  username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
+  password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 }
 
 const registerRules: FormRules = {
   username: [
-    { required: true, message: 'Please enter username', trigger: 'blur' },
-    { min: 4, max: 20, message: 'Username must be 4-20 characters', trigger: 'blur' },
+    { required: true, message: '请输入用户名', trigger: 'blur' },
+    { min: 4, max: 20, message: '用户名须为 4 至 20 个字符', trigger: 'blur' },
   ],
   email: [
-    { required: true, message: 'Please enter email', trigger: 'blur' },
-    { type: 'email', message: 'Please enter a valid email', trigger: 'blur' },
+    { required: true, message: '请输入邮箱', trigger: 'blur' },
+    { type: 'email', message: '请输入有效邮箱', trigger: 'blur' },
   ],
   password: [
-    { required: true, message: 'Please enter password', trigger: 'blur' },
-    { min: 6, message: 'Password must be at least 6 characters', trigger: 'blur' },
+    { required: true, message: '请输入密码', trigger: 'blur' },
+    { min: 6, message: '密码至少 6 个字符', trigger: 'blur' },
   ],
   rePassword: [
-    { required: true, message: 'Please confirm your password', trigger: 'blur' },
+    { required: true, message: '请再次输入密码', trigger: 'blur' },
     { validator: validateRePassword, trigger: 'blur' },
   ],
 }
@@ -99,7 +100,7 @@ async function loadInviteTokenInfo() {
       }
     }
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to load invitation info')
+    ElMessage.error(error.response?.data?.message || '无法读取邀请信息')
   }
 }
 
@@ -110,10 +111,10 @@ async function finishInviteAcceptance() {
   }
   const response = await http.post(`/api/committee-invitations/token/${inviteToken.value}/accept`)
   if (!isSuccess(response.data)) {
-    throw new Error(response.data?.message || 'Failed to accept invitation')
+    throw new Error(response.data?.message || '接受邀请失败')
   }
   const data = response.data.data as InviteTokenInfo
-  ElMessage.success('Invitation accepted successfully')
+  ElMessage.success('已接受邀请')
   if (data?.conferenceShortName) {
     router.push(conferenceLocation('Dashboard', data.conferenceShortName))
     return
@@ -122,29 +123,31 @@ async function finishInviteAcceptance() {
 }
 
 async function handleLogin() {
-  if (!loginFormRef.value) return
+  if (loginLoading.value || !loginFormRef.value) return
   await loginFormRef.value.validate(async (valid) => {
     if (!valid) return
     loginLoading.value = true
     try {
       const response = await axios.post('/api/intelli-conf/v1/user/login', loginForm)
       if (!isSuccess(response.data)) {
-        ElMessage.error(response.data?.message || 'Login failed')
+        ElMessage.error(response.data?.message || '登录失败')
         return
       }
       const token = response.data.data?.token
-      if (token) {
-        localStorage.setItem('token', token)
-        localStorage.setItem('username', loginForm.username)
+      if (!token) {
+        ElMessage.error('未获取登录凭证，请重试')
+        return
       }
+      localStorage.setItem('token', token)
+      localStorage.setItem('username', loginForm.username)
       if (inviteToken.value) {
         await finishInviteAcceptance()
         return
       }
-      ElMessage.success('Login successful')
+      ElMessage.success('登录成功')
       await router.replace(safeRedirectTarget(route.query.redirect) || { name: 'Portal' })
     } catch (error: any) {
-      ElMessage.error(error.response?.data?.message || error.message || 'Login failed')
+      ElMessage.error(error.response?.data?.message || error.message || '登录失败')
     } finally {
       loginLoading.value = false
     }
@@ -152,11 +155,11 @@ async function handleLogin() {
 }
 
 async function handleRegister() {
-  if (!registerFormRef.value) return
+  if (registerLoading.value || !registerFormRef.value) return
   await registerFormRef.value.validate(async (valid) => {
     if (!valid) return
     if (inviteTokenInfo.value?.inviteeEmail && registerForm.email.trim().toLowerCase() !== inviteTokenInfo.value.inviteeEmail.toLowerCase()) {
-      ElMessage.error('Please register with the invited email address')
+      ElMessage.error('请使用受邀邮箱注册')
       return
     }
     registerLoading.value = true
@@ -167,7 +170,7 @@ async function handleRegister() {
         password: registerForm.password,
       })
       if (!isSuccess(response.data)) {
-        ElMessage.error(response.data?.message || 'Registration failed')
+        ElMessage.error(response.data?.message || '注册失败')
         return
       }
       if (inviteToken.value) {
@@ -177,10 +180,12 @@ async function handleRegister() {
         await handleLogin()
         return
       }
-      ElMessage.success('Registration successful, please log in')
+      loginForm.username = registerForm.username
+      loginForm.password = ''
+      ElMessage.success('注册成功，请登录')
       activeTab.value = 'login'
     } catch (error: any) {
-      ElMessage.error(error.response?.data?.message || 'Registration failed')
+      ElMessage.error(error.response?.data?.message || '注册失败')
     } finally {
       registerLoading.value = false
     }
@@ -207,16 +212,14 @@ onMounted(() => {
 <template>
   <div class="auth-page">
     <section class="brand-panel">
-      <p class="eyebrow">IntelliConf</p>
-      <h1>Conference workflow, with the sharp edges sanded down.</h1>
-      <p class="brand-description">
-        Create conferences, manage stages and tasks, invite committee members,
-        and keep the whole process visible from setup to wrap-up.
-      </p>
-      <nav class="public-services" aria-label="IEIR 2026 author services">
-        <RouterLink to="/invitation-letter-download">Invitation Letter</RouterLink>
-        <RouterLink v-if="certificatesReady" to="/certificate-download">Certificate</RouterLink>
-        <RouterLink v-if="proceedingsReady" to="/proceedings">Conference Proceedings</RouterLink>
+      <div class="brand">◈ IntelliConf</div>
+      <h1>学术会议工作空间</h1>
+      <p>筹备会议、安排议程，与团队一起跟进每一项会务工作。</p>
+      <ConferenceStage class="stage" />
+      <nav class="public-services" aria-label="作者服务 Author services">
+        <RouterLink to="/invitation-letter-download">邀请函 Invitation Letter</RouterLink>
+        <RouterLink v-if="certificatesReady" to="/certificate-download">参会证明 Certificate</RouterLink>
+        <RouterLink v-if="proceedingsReady" to="/proceedings">论文集 Proceedings</RouterLink>
       </nav>
       <div v-if="inviteTokenInfo" class="invite-card">
         <strong>{{ inviteTokenInfo.conferenceName }}</strong>
@@ -226,37 +229,38 @@ onMounted(() => {
     </section>
 
     <section class="auth-card">
+      <h2>{{ inviteToken ? '加入受邀会议' : activeTab === 'login' ? '登录 IntelliConf' : '创建个人账号' }}</h2>
       <el-tabs v-model="activeTab" stretch>
-        <el-tab-pane label="Login" name="login">
-          <el-form ref="loginFormRef" :model="loginForm" :rules="loginRules" size="large" class="auth-form">
-            <el-form-item prop="username">
-              <el-input v-model="loginForm.username" placeholder="Username" clearable />
+        <el-tab-pane label="登录" name="login">
+          <el-form @submit.prevent="handleLogin" label-position="top" ref="loginFormRef" :model="loginForm" :rules="loginRules" size="large" class="auth-form">
+            <el-form-item label="用户名" prop="username">
+              <el-input v-model="loginForm.username" autocomplete="username" placeholder="请输入用户名" clearable />
             </el-form-item>
-            <el-form-item prop="password">
-              <el-input v-model="loginForm.password" type="password" placeholder="Password" show-password />
+            <el-form-item label="密码" prop="password">
+              <el-input v-model="loginForm.password" type="password" autocomplete="current-password" placeholder="请输入密码" show-password />
             </el-form-item>
-            <el-button type="primary" size="large" :loading="loginLoading" class="submit-btn" @click="handleLogin">
-              Login
+            <el-button type="primary" size="large" :loading="loginLoading" class="submit-btn" native-type="submit">
+              登录
             </el-button>
           </el-form>
         </el-tab-pane>
 
-        <el-tab-pane label="Register" name="register">
-          <el-form ref="registerFormRef" :model="registerForm" :rules="registerRules" size="large" class="auth-form">
-            <el-form-item prop="username">
-              <el-input v-model="registerForm.username" placeholder="Username" clearable />
+        <el-tab-pane label="注册" name="register">
+          <el-form @submit.prevent="handleRegister" label-position="top" ref="registerFormRef" :model="registerForm" :rules="registerRules" size="large" class="auth-form">
+            <el-form-item label="用户名" prop="username">
+              <el-input v-model="registerForm.username" autocomplete="username" placeholder="请输入用户名" clearable />
             </el-form-item>
-            <el-form-item prop="email">
-              <el-input v-model="registerForm.email" placeholder="Email" clearable :readonly="registerEmailReadonly" />
+            <el-form-item label="邮箱" prop="email">
+              <el-input v-model="registerForm.email" autocomplete="email" placeholder="请输入邮箱" clearable :readonly="registerEmailReadonly" />
             </el-form-item>
-            <el-form-item prop="password">
-              <el-input v-model="registerForm.password" type="password" placeholder="Password" show-password />
+            <el-form-item label="密码" prop="password">
+              <el-input v-model="registerForm.password" type="password" autocomplete="new-password" placeholder="至少 6 个字符" show-password />
             </el-form-item>
-            <el-form-item prop="rePassword">
-              <el-input v-model="registerForm.rePassword" type="password" placeholder="Confirm password" show-password />
+            <el-form-item label="确认密码" prop="rePassword">
+              <el-input v-model="registerForm.rePassword" type="password" autocomplete="new-password" placeholder="请再次输入密码" show-password />
             </el-form-item>
-            <el-button type="primary" size="large" :loading="registerLoading" class="submit-btn" @click="handleRegister">
-              Register
+            <el-button type="primary" size="large" :loading="registerLoading" class="submit-btn" native-type="submit">
+              注册
             </el-button>
           </el-form>
         </el-tab-pane>
@@ -266,91 +270,34 @@ onMounted(() => {
 </template>
 
 <style scoped>
+:global(body:has(.auth-page)) { margin:0 }
 .auth-page {
-  min-height: 100vh;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 420px;
-  gap: 40px;
-  align-items: center;
-  padding: 56px;
-  background: #f4f7fb;
+  --el-color-primary:#087568;
+  display:grid; grid-template-columns:minmax(0, 1.35fr) minmax(360px, 1fr);
+  align-items:center; min-height:100dvh; background:#f4f6fa; color:#182943;
+  font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;
 }
-
 .brand-panel {
-  max-width: 680px;
+  display:flex; flex-direction:column; justify-content:center; align-self:stretch;
+  padding:48px 10%; color:white; background:#102e45; overflow:hidden;
 }
-
-.eyebrow {
-  margin: 0 0 12px;
-  color: #2563eb;
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.brand-panel h1 {
-  margin: 0;
-  font-size: 44px;
-  line-height: 1.15;
-  color: #0f172a;
-}
-
-.brand-description {
-  margin: 18px 0 0;
-  color: #475569;
-  font-size: 17px;
-  line-height: 1.8;
-}
-
-.public-services {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 22px;
-}
-
-.public-services a {
-  padding: 8px 12px;
-  border: 1px solid #cbd5e1;
-  border-radius: 8px;
-  background: #fff;
-  color: #1d4ed8;
-  text-decoration: none;
-  font-weight: 600;
-}
-
-.invite-card {
-  display: grid;
-  gap: 6px;
-  margin-top: 24px;
-  padding: 18px;
-  border: 1px solid #dbeafe;
-  border-radius: 12px;
-  background: #eff6ff;
-  color: #1e3a8a;
-}
-
-.auth-card {
-  padding: 30px;
-  border: 1px solid #e5e7eb;
-  border-radius: 16px;
-  background: #fff;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08);
-}
-
-.auth-form {
-  padding-top: 16px;
-}
-
-.submit-btn {
-  width: 100%;
-}
-
-@media (max-width: 900px) {
-  .auth-page {
-    grid-template-columns: 1fr;
-    padding: 28px;
-  }
+.brand { font-size:22px; font-weight:700; color:#ffda91 }
+h1 { font-size:clamp(30px,3.2vw,50px); margin:36px 0 4px }
+p { color:#d5e6ee; margin:0 }
+.stage { width:115%; margin:24px -13% 24px -2%; mask-image:linear-gradient(to top,transparent,#000 12%,#000 92%,transparent) }
+.public-services { display:flex; flex-wrap:wrap; gap:6px 18px }
+.public-services a { display:inline-flex; align-items:center; min-height:44px; color:white; text-underline-offset:5px; font-size:14px }
+.invite-card { display:grid; padding:14px; background:#ffffff17; border-radius:10px; overflow-wrap:anywhere }
+.auth-card { width:min(400px,85%); margin:36px auto; box-sizing:border-box; padding:30px;
+  background:white; border-radius:18px; border:1px solid #dde5ed; box-shadow:0 15px 50px #12324a0c }
+h2 { margin:0 0 14px; font-size:24px }
+.submit-btn { width:100%; height:46px; margin-top:8px }
+@media(max-width:760px){
+  .auth-page { display:block; padding-bottom:20px }
+  .brand-panel { padding:18px 6%; position:relative; isolation:isolate }
+  .stage { position:absolute; width:270px; right:-28px; top:0; opacity:.32; z-index:-1; margin:0 }
+  h1 { margin:8px 0; font-size:24px }
+  p { display:none }
+  .auth-card { width:92%; margin:16px auto 0; padding:20px }
 }
 </style>

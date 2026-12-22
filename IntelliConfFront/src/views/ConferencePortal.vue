@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import MyShifts from '../core/data/MyShifts.vue'
-import { reactive, ref, onMounted } from 'vue'
+import ConferenceStage from '../components/ConferenceStage.vue'
+import { featuredMeeting, meetingStatus, portalDay } from '../core/portal'
+import { computed, onBeforeUnmount, reactive, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { Calendar, Delete, EditPen, Location, Plus } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
@@ -24,6 +26,15 @@ interface Conference {
 const router = useRouter()
 const conferences = ref<Conference[]>([])
 const loading = ref(false)
+const today = ref(portalDay(Date.now()))
+const featured = computed(() => featuredMeeting(conferences.value, today.value))
+const ordered = computed(() => {
+  const first = featured.value
+  return first ? [first, ...conferences.value.filter(item => item !== first)] : conferences.value
+})
+const listError = ref('')
+let revision = 0
+let timer: number
 const currentPage = ref(1)
 const pageSize = ref(10)
 const total = ref(0)
@@ -65,8 +76,8 @@ function isSuccess(resp: any) {
 }
 
 function getSetupLabel(status?: string) {
-  if (status === 'TASK_GENERATED') return '可执行'
-  if (status === 'STAGE_GENERATED') return '已初始化'
+  if (status === 'TASK_GENERATED') return '工作台已就绪'
+  if (status === 'STAGE_GENERATED') return '阶段已生成'
   if (status === 'DATES_COMPLETED') return '待生成阶段'
   return '待完善日期'
 }
@@ -81,7 +92,9 @@ function getSetupType(status?: string): 'success' | 'warning' | 'info' {
 function formatDateRange(conf: Conference) {
   if (!conf.startTime && !conf.endTime) return '日期未设置'
   if (!conf.endTime) return conf.startTime || ''
-  return `${conf.startTime || ''} - ${conf.endTime}`
+  if (!conf.startTime) return `截至 ${conf.endTime}`
+  if (conf.startTime === conf.endTime) return conf.startTime
+  return `${conf.startTime} 至 ${conf.endTime}`
 }
 
 function formatLocation(conf: Conference) {
@@ -90,6 +103,8 @@ function formatLocation(conf: Conference) {
 }
 
 async function loadConferences() {
+  const request = ++revision
+  listError.value = ''
   loading.value = true
   try {
     const response = await http.get('/api/intelli-conf/v1/conference/page', {
@@ -99,23 +114,24 @@ async function loadConferences() {
         createUser: localStorage.getItem('username'),
       },
     })
-    if (isSuccess(response.data)) {
+    if (request !== revision) return
+    if (isSuccess(response.data) && Array.isArray(response.data.data?.records)) {
       const pageData = response.data.data || {}
       conferences.value = pageData.records || []
       total.value = pageData.total || 0
       return
     }
-    ElMessage.error(response.data?.message || '加载会议列表失败')
-  } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || '加载会议列表失败')
+    listError.value = response.data?.message || '加载会议列表失败'
+  } catch {
+    if (request === revision) listError.value = '会议列表加载失败，请检查网络后重试'
   } finally {
-    loading.value = false
+    if (request === revision) loading.value = false
   }
 }
 
 function enterConference(conf: Conference) {
   const setupGuided = localStorage.getItem(`${setupGuidePrefix}${conf.shortName}`) === '1'
-  if (conf.setupStatus !== 'TASK_GENERATED' && !setupGuided) {
+  if (conf.currentState !== 'ARCHIVED' && conf.setupStatus !== 'TASK_GENERATED' && !setupGuided) {
     localStorage.setItem(`${setupGuidePrefix}${conf.shortName}`, '1')
     router.push(conferenceLocation('ConferenceSetup', conf.shortName))
     return
@@ -197,6 +213,7 @@ async function deleteConference(conf: Conference) {
     const response = await http.delete(`/api/intelli-conf/v1/conference/${conf.shortName}`)
     if (isSuccess(response.data)) {
       ElMessage.success('会议已删除')
+      if (conferences.value.length === 1 && currentPage.value > 1) currentPage.value--
       await loadConferences()
       return
     }
@@ -219,17 +236,20 @@ function handlePageChange(page: number) {
   loadConferences()
 }
 
-onMounted(loadConferences)
+onMounted(() => {
+  loadConferences()
+  timer = window.setInterval(() => { today.value = portalDay(Date.now()) }, 60000)
+})
+onBeforeUnmount(() => {
+  revision++
+  window.clearInterval(timer)
+})
 </script>
 
 <template>
   <div class="portal-page">
     <header class="portal-header">
-      <div>
-        <p class="eyebrow">IntelliConf</p>
-        <h1>我的会议</h1>
-        <span>管理会议创建、初始化和执行进度</span>
-      </div>
+      <div class="brand"><b>◈ IntelliConf</b><h1>我的会议</h1></div>
       <div class="header-actions">
         <el-button :icon="EditPen" size="large" @click="goElectronicSeal">电子印章</el-button>
         <el-button :icon="Plus" type="primary" size="large" @click="openCreateDialog">创建会议</el-button>
@@ -240,24 +260,32 @@ onMounted(loadConferences)
     <main class="portal-content">
       <MyShifts />
       <el-skeleton v-if="loading" :rows="6" animated />
+      <el-alert v-else-if="listError" type="error" :closable="false" :title="listError">
+        <el-button @click="loadConferences">重新加载</el-button>
+      </el-alert>
       <el-empty v-else-if="conferences.length === 0" description="暂无会议">
         <el-button :icon="Plus" type="primary" @click="openCreateDialog">创建第一个会议</el-button>
       </el-empty>
 
       <template v-else>
+        <div class="summary">
+          <strong>共 {{ total }} 场会议</strong>
+          <span>{{ total > pageSize ? '本页优先展示近期会议 · ' : '' }}日期按北京时间计算</span>
+        </div>
         <div class="conference-grid">
           <article
-            v-for="conf in conferences"
+            v-for="conf in ordered"
             :key="conf.shortName"
             class="conference-card"
-            @click="enterConference(conf)"
+            :class="{ featured: conf === featured }"
           >
+            <ConferenceStage v-if="conf === featured" class="stage" />
+            <div class="phase">{{ meetingStatus(conf, today) }} · {{ conf.shortName }}</div>
             <div class="card-head">
               <div class="title-wrap">
                 <h2>{{ conf.title }}</h2>
-                <span>{{ conf.shortName }}</span>
               </div>
-              <el-tag :type="getSetupType(conf.setupStatus)" effect="plain">
+              <el-tag v-if="conf.currentState !== 'ARCHIVED'" :type="getSetupType(conf.setupStatus)" effect="plain">
                 {{ getSetupLabel(conf.setupStatus) }}
               </el-tag>
             </div>
@@ -274,8 +302,8 @@ onMounted(loadConferences)
             </div>
 
             <div class="card-footer">
-              <el-button type="primary" text @click.stop="enterConference(conf)">
-                {{ conf.setupStatus === 'TASK_GENERATED' ? '进入工作台' : '继续初始化' }}
+              <el-button type="primary" class="enter" @click="enterConference(conf)">
+                {{ conf.currentState === 'ARCHIVED' ? '查看归档' : conf.setupStatus === 'TASK_GENERATED' ? '进入工作台' : '继续设置' }} →
               </el-button>
               <el-button
                 v-if="conf.organizer"
@@ -291,12 +319,12 @@ onMounted(loadConferences)
           </article>
         </div>
 
-        <div class="pagination-wrap">
+        <div v-if="total > pageSize" class="pagination-wrap">
           <el-pagination
             v-model:current-page="currentPage"
             :page-size="pageSize"
             :total="total"
-            layout="prev, pager, next, jumper"
+            layout="prev, pager, next" :pager-count="5"
             @current-change="handlePageChange"
           />
         </div>
@@ -306,7 +334,7 @@ onMounted(loadConferences)
     <el-dialog
       v-model="dialogVisible"
       title="创建会议"
-      width="640px"
+      width="min(640px, 94vw)"
       :close-on-click-modal="false"
       @closed="resetForm"
     >
@@ -360,156 +388,60 @@ onMounted(loadConferences)
 </template>
 
 <style scoped>
-.portal-page {
-  min-height: 100vh;
-  background: #f4f7fb;
+:global(body:has(.portal-page)) { margin:0 }
+.portal-page { --el-color-primary:#087568; min-height:100dvh; background:#f4f6fa; color:#182943;
+  font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif }
+.portal-header,.header-actions,.brand,.summary { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.portal-header,.summary { justify-content:space-between }
+.portal-header { padding:14px 5%; background:white; border-bottom:1px solid #dfe6ef }
+.brand b { color:#087568; font-size:21px }
+h1 { font-size:18px; margin:0; border-left:1px solid #dae2ea; padding-left:12px }
+.header-actions :deep(.el-button) { margin:0; height:44px }
+.portal-content { max-width:1152px; margin:auto; padding:24px }
+.summary { margin-bottom:16px }
+.summary span { font-size:13px; color:#52657b }
+.conference-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:18px }
+.conference-card { display:flex; flex-direction:column; gap:16px; padding:22px; background:white;
+  border-radius:14px; border:1px solid #dfe6ef; box-shadow:0 4px 14px #12324a08; overflow-wrap:anywhere }
+.phase { font-size:14px; color:#087568; font-weight:600 }
+.enter { min-height:44px }
+.card-head,.card-footer,.card-meta div { display:flex; align-items:center; gap:8px }
+.card-head,.card-footer { justify-content:space-between; flex-wrap:wrap }
+h2 { margin:0; font-size:19px }
+.card-meta { display:grid; gap:10px; color:#475569; font-size:14px }
+.card-footer { margin-top:auto; padding-top:12px; border-top:1px solid #e1e8ef }
+.pagination-wrap { display:flex; justify-content:center; padding:24px 0 }
+.featured {
+  grid-column:1/-1; position:relative; isolation:isolate; overflow:hidden; border:none;
+  background:#102e45; color:white; border-radius:18px; padding:32px 4%; gap:12px;
 }
-
-.portal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 20px;
-  padding: 34px 32px;
-  background: #fff;
-  border-bottom: 1px solid #e5e7eb;
-}
-
-.eyebrow {
-  margin: 0 0 6px;
-  color: #2563eb;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.portal-header h1 {
-  margin: 0;
-  font-size: 30px;
-  font-weight: 800;
-}
-
-.portal-header span {
-  display: inline-block;
-  margin-top: 6px;
-  color: #64748b;
-}
-
-.header-actions {
-  display: flex;
-  gap: 12px;
-}
-
-.portal-content {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 28px 24px;
-}
-
-.conference-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 18px;
-}
-
-.conference-card {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  min-height: 230px;
-  padding: 18px;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  background: #fff;
-  cursor: pointer;
-  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.05);
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-}
-
-.conference-card:hover {
-  transform: translateY(-3px);
-  border-color: #bfdbfe;
-  box-shadow: 0 18px 42px rgba(37, 99, 235, 0.12);
-}
-
-.card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 12px;
-}
-
-.title-wrap {
-  min-width: 0;
-}
-
-.title-wrap h2 {
-  margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 18px;
-}
-
-.title-wrap span {
-  display: block;
-  margin-top: 5px;
-  color: #64748b;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12px;
-}
-
-.card-meta {
-  display: grid;
-  gap: 10px;
-  color: #475569;
-  font-size: 13px;
-}
-
-.card-meta div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.card-meta span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.card-footer {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid #f1f5f9;
-}
-
-.pagination-wrap {
-  display: flex;
-  justify-content: center;
-  margin-top: 28px;
-  padding: 18px;
-  border-radius: 12px;
-  background: #fff;
-}
-
-@media (max-width: 768px) {
-  .portal-header {
-    align-items: flex-start;
-    flex-direction: column;
+.stage { position:absolute; bottom:0; right:0; width:58%; max-height:100%; z-index:-1 }
+.featured .phase { color:#ffda91 }
+.featured .card-head { align-items:flex-start; flex-direction:column; gap:8px }
+.featured h2 { font-size:clamp(26px,3vw,40px); line-height:1.25 }
+.featured .card-meta { display:flex; flex-wrap:wrap; color:#e0eff5; font-size:15px }
+.featured .card-head,.featured .card-meta { max-width:53% }
+.featured .card-footer { border:0; justify-content:flex-start; gap:12px }
+.featured .enter { background:#ffda91; color:#182943; border:0; font-weight:600 }
+.featured .enter:hover { background:#ffedc5 }
+.featured :deep(.el-button--danger) { color:#ffe1db; --el-fill-color-light:#783c38 }
+.featured :deep(.el-tag) { color:#c3f6ed; border:1px solid #85c7bf; background:transparent }
+.conference-card:not(.featured) :deep(.el-tag--success) { color:#087568; border-color:#87cabe }
+@media(min-width:769px) {
+  .conference-card:only-child:not(.featured), .featured + .conference-card:last-child {
+    grid-column:1/-1; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px;
   }
-
+  .conference-card:only-child:not(.featured) .card-footer, .featured + .conference-card:last-child .card-footer {
+    grid-area:1/2/4/3; border:0; padding:0; margin:0;
+  }
+}
+@media(max-width:768px) {
   .portal-content { padding:14px 10px }
   .conference-grid { grid-template-columns:minmax(0,1fr) }
-  .header-actions {
-    flex-wrap:wrap;
-    width: 100%;
-    justify-content: flex-start;
-  }
+  .featured { padding:20px 18px 142px }
+  .featured .card-head,.featured .card-meta { max-width:none }
+  .stage { height:150px; width:300px; mask-image:linear-gradient(transparent,#000 20%) }
+  .header-actions :deep(.el-button) { padding:8px; font-size:13px }
+  .portal-page :deep(.el-col-12) { max-width:100%; flex-basis:100% }
 }
 </style>
