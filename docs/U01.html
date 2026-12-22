@@ -17,10 +17,7 @@ button:hover,button[aria-pressed=true]{background:#def4ef;color:#07584e;border-c
 main{max-width:1120px;margin:auto;padding:32px 20px}
 h1{font-size:28px;margin:12px 0 24px}h2{font-size:19px;margin:0 0 12px}
 p,small{color:#50657e;margin:6px 0 16px}small{font-size:14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:20px}
 article,aside,section{background:white;border:1px solid #dfe6ef;border-radius:16px;padding:24px}
-article{border-top:5px solid #087568}article+article{border-color:#597bbf}
-.layout{display:grid;grid-template-columns:180px 1fr;gap:24px;margin-top:24px}
 nav{flex-direction:column;align-items:stretch}nav button{text-align:left}
 .row{justify-content:space-between;border-top:1px solid #e3e8ef;padding:16px 0}
 .row small{display:block;margin:4px 0 0}
@@ -30,13 +27,40 @@ dialog::backdrop{background:#132b4966}
 #error{color:#a33619}
 @media(max-width:720px){.layout{display:block}nav{flex-direction:row;margin-bottom:16px}
 main{padding:18px 14px}section{padding:16px}h1{font-size:23px}header b{width:100%}}
+header{background:white;color:#142e46;border-bottom:1px solid #dae2e6}
+header b:before{color:#09756d}
+body{background:#f3f5f6}
+main{max-width:1200px;padding-top:24px}
+.banner{position:relative;isolation:isolate;overflow:hidden;background:#102e45;color:white;border-radius:18px;padding:34px 4%;margin-bottom:24px}
+.banner svg{position:absolute;right:0;top:0;height:100%;width:60%;z-index:-1}
+.banner h1{font-size:clamp(28px,3.5vw,46px);letter-spacing:.04em;margin:12px 0 0}
+.banner p{color:#e0eff5}
+.banner small{color:#ffda91;letter-spacing:.14em;font-weight:600}
+.banner button{background:#ffdb93;color:#182943;border:0;font-weight:bold}
+.banner button:hover{background:#ffedc5}
+.sheet{display:grid;grid-template-columns:1.45fr 1fr;gap:20px;align-items:start}
+.sheet h2{margin-bottom:16px}
+.tag{color:#076e63;font-size:14px;background:#e1f5ed;padding:4px 10px;border-radius:6px}
+.slot{display:grid;grid-template-columns:55px 1fr;gap:12px;padding:12px 0}
+.slot time{font-weight:bold;color:#087568}
+.slot div{border-left:2px solid #95cfc2;padding-left:16px;position:relative}
+.slot div:before{content:"";background:#087568;width:10px;height:10px;position:absolute;border-radius:50%;left:-6px;top:7px}
+.slot small{display:block;margin:0}
+.sheet .row{gap:8px}
+.sheet .row div{flex:1;min-width:150px}
+.upcoming{margin-top:20px;border-left:5px solid #c08c3b}
+.upcoming small{display:block;margin:0}
+nav{flex-direction:row;margin-bottom:18px}
+nav button{border-color:transparent}
+@media(max-width:850px){.sheet{grid-template-columns:1fr}.banner svg{opacity:.5;width:75%}}
+@media(max-width:570px){.banner{padding:22px 18px 132px}.banner svg{height:152px;top:auto;bottom:0;width:100%;opacity:1;mask-image:linear-gradient(transparent,#000 25%)}.banner p{font-size:14px}.banner small{letter-spacing:.04em}nav{gap:4px}nav button{padding:8px}aside{padding:16px}}
 </style>
 <header><b>IntelliConf</b>
 <select id="meeting" aria-label="切换会议"></select>
 <select id="role" aria-label="模拟岗位"><option>会议秘书</option><option>志愿者</option></select></header>
 <main>
 <div id="view"></div>
-<footer>U01 · 虚构数据，仅本页有效。切换岗位可体验不同入口。<button id="reset">重置演示</button></footer>
+<footer>U01 · 模拟时间 6 月 12 日 09:00 · 虚构数据，仅本页有效。切换岗位可体验不同入口。<button id="reset">重置演示</button></footer>
 </main>
 <dialog id="detail" aria-labelledby="title">
 <small id="context"></small><h2 id="title"></h2><p id="instruction"></p>
@@ -48,40 +72,81 @@ main{padding:18px 14px}section{padding:16px}h1{font-size:23px}header b{width:100
 const $ = id => document.getElementById(id)
 const meetings = [
   {name:'未来教育论坛',date:'6 月 12 日 · 杭州',jobs:[
-    ['核对主旨报告人名单','今日 10:00','逐一确认姓名、单位与报告题目，缺少信息时联系程序主席。'],
-    ['确认会场座位安排','今日 15:00','确认预留席、无障碍通道和指示牌位置。'],
-    ['检查 A 厅音响','本班次 · 09:00–12:00','测试讲台麦克风和无线麦克风，确认后排听音清晰。',true]]},
+    ['核对主旨报告人名单','10:00 前','逐一确认姓名、单位与报告题目，缺少信息时联系程序主席。'],
+    ['确认会场座位安排','15:00 前','确认预留席、无障碍通道和指示牌位置。'],
+    ['检查 A 厅音响','09:20 前 · 班次 09:00–12:00','测试讲台麦克风和无线麦克风，确认后排听音清晰。',true]]},
   {name:'城市设计研讨会',date:'6 月 18 日 · 苏州',jobs:[
-    ['确认圆桌主持人','今日 14:00','核对主持人到场时间和圆桌议题。']]}
+    ['确认圆桌主持人','今日 14:00 前','核对主持人到场时间和圆桌议题。']]}
 ]
 const done = new Set()
 let tab = 0
 const meeting = $('meeting'), role = $('role'), detail = $('detail')
 meeting.add(new Option('我的会议'))
 meetings.forEach(m => meeting.add(new Option(m.name)))
+function stage(code){
+  const repeat=(n,draw)=>Array.from({length:n},(_,i)=>draw(i)).join('')
+  return `<svg viewBox="0 0 600 300" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+  <defs>
+    <linearGradient id="wall"><stop stop-color="#102e45"/><stop offset="1" stop-color="#255c70"/></linearGradient>
+    <linearGradient id="screen" x2="1" y2=".6"><stop stop-color="#109895"/><stop offset="1" stop-color="#153a60"/></linearGradient>
+    <linearGradient id="beam" x2="0" y2="1"><stop stop-color="#ffedbd" stop-opacity=".52"/><stop offset="1" stop-color="#ffedbd" stop-opacity="0"/></linearGradient>
+  </defs>
+  <path fill="url(#wall)" d="M0 0H600V300H0z"/>
+  ${repeat(14,i=>`<path d="M${80+i*42} 0L${184+i*27} 72V203" stroke="#95deda" opacity=".18" fill="none"/>`)}
+  <path fill="#0e263d" d="M180 199H553L620 239H98Z"/>
+  <path stroke="#eecb87" d="M133 222H590"/>
+  <rect x="219" y="63" width="292" height="132" fill="url(#screen)" stroke="#7cc7c6"/>
+  ${repeat(13,i=>`<path d="M220 ${125+i*5} Q330 ${234-i*7} 417 ${142+i*3} T511 ${83+i*6}" fill="none" stroke="#9ce7dc" opacity=".4"/>`)}
+  <text x="249" y="115" font-family="Georgia" font-size="34" fill="white">${code} 2027</text>
+  <text x="250" y="135" fill="#ffde9d" font-size="10" letter-spacing="4">CONFERENCE</text>
+  ${repeat(5,i=>`<g transform="translate(${135+i*114},18)"><path fill="url(#beam)" d="M0 0h10L${210-i*75} 213h-126Z"/><rect width="12" height="5" rx="2" fill="#fff2bf"/></g>`)}
+  <circle cx="425" cy="151" r="8" fill="#f5c38d"/><rect x="411" y="160" width="28" height="37" rx="9" fill="#102e45"/>
+  <path fill="#d9a65c" d="M402 170H448L444 207H406Z"/><path stroke="#ffecb7" stroke-width="4" d="M400 170H450"/>
+  ${repeat(3,r=>`<g fill="${['#21485d','#16374f','#0a2338'][r]}">${repeat(15,i=>`<g transform="translate(${78+i*39+r*10},${231+r*29+5*Math.sin(i*12+r)})"><circle r="10"/><rect x="-18" y="10" width="36" height="39" rx="11" stroke="#467184"/></g>`)}</g>`)}
+  </svg>`
+}
 function render(){
-  const m = meetings[meeting.selectedIndex-1]
+  const portal = meeting.selectedIndex===0
+  const m = meetings[Math.max(0,meeting.selectedIndex-1)]
+  const live = m===meetings[0]
   const volunteer = !!role.selectedIndex
   const visible = job => !!job[3] === volunteer
   const pending = job => visible(job) && !done.has(job)
-  if(!m){
-    $('view').innerHTML = '<small>办会空间 / '+role.value+'</small><h1>我的会议</h1><div class="grid">'+
-      meetings.map((item,i)=>`<article><h2>${item.name}</h2><p>${item.date}</p>
-      <div class="row"><b>${item.jobs.filter(pending).length} 项待办</b>
-      <button class="primary" data-meeting="${i+1}">${volunteer?'查看班次':'进入工作台'} →</button></div></article>`).join('')+'</div>'
-    return
-  }
   const jobs = m.jobs.filter(visible)
-  const list = jobs.filter(job => done.has(job) === !!tab)
+  const list = jobs.filter(job => done.has(job) === (tab===1))
   const labels = [volunteer?'我的班次':'我的工作','已完成']
   if(!volunteer) labels.push('会议概览')
-  $('view').innerHTML = `<small>我的会议 / ${m.name} / ${role.value}</small>
-    <div class="layout"><nav>${labels.map((label,i)=>`<button data-tab="${i}" aria-pressed="${tab===i}">${label}</button>`).join('')}</nav>
-    <section><h1>${labels[tab]}</h1>${tab===2?
-    ['会议秘书','志愿者'].map((name,i)=>`<div class="row">${name}<b>${m.jobs.filter(j=>!!j[3]===!!i && !done.has(j)).length} 项待办</b></div>`).join(''):
-    list.map(job=>`<div class="row"><div><b>${job[0]}</b><small>${job[1]}</small></div>
-    <button data-job="${m.jobs.indexOf(job)}" class="primary">${tab?'查看详情':'去处理'} →</button></div>`).join('') ||
-    `<p>${tab?'还没有已完成的任务':jobs.length?'本次工作已全部完成':'本会议暂无安排给你的班次'}</p>`}</section></div>`
+  const head = `<div class="banner">${stage(live?'FEF':'UDF')}
+    <small>${live?'开幕日　·　距开场 30 分钟':'筹备中　·　距开幕 6 天'}</small>
+    <h1>${m.name}</h1><p>2027 年 ${m.date} · ${live?'湖畔会议中心 A 厅':'金湖国际中心'}</p>
+    ${portal?`<button data-meeting="1">${volunteer?'查看我的班次':'进入会议工作台'}　→</button>`:
+    `<button data-meeting="0">← 我的会议</button>`}</div>`
+  const agenda = live ? [
+    ['09:30','开幕致辞','A 厅 · 主会场',2],
+    ['10:30','主旨报告 · 学习的未来','A 厅 · 林晓教授',0],
+    ['15:30','圆桌对话 · 大学与城市','B 厅 · 圆桌区',1]
+  ] : [['09:00','城市更新主题圆桌','一楼报告厅',0]]
+  const timeline = agenda.filter(a=>!volunteer || visible(m.jobs[a[3]])).map(([time,name,place,id])=>{
+    const job=m.jobs[id]
+    const status=visible(job)||tab===2 ? (done.has(job)?'准备项已完成':job[0]) : ''
+    return `<div class="slot"><time>${time}</time><div><b>${name}</b><small>${place}</small>
+      ${status?`<small>会前核对 · ${status}</small>`:''}</div></div>`
+  }).join('')
+  const overview = ['会议秘书','志愿者'].map((name,i)=>{
+    const team=m.jobs.filter(j=>!!j[3]===!!i)
+    return `<div class="row"><div><b>${name}</b><small>${team.filter(j=>!done.has(j)).map(j=>j[0]).join('、') || (team.length?'已全部核对':'未排班')}</small></div>
+      <span class="tag">${team.filter(j=>done.has(j)).length} / ${team.length} 完成</span></div>`
+  }).join('')
+  const tasks = list.map(job=>{
+    const session=agenda.find(a=>m.jobs[a[3]]===job)
+    return `<div class="row"><div><b>${job[0]}</b><small>${job[1]} · ${session[2].split(' · ')[0]}</small></div>
+    <button data-job="${m.jobs.indexOf(job)}" class="primary">${tab?'查看详情':'去处理'} →</button></div>`
+  }).join('') || `<p>${tab?'还没有已完成的任务':jobs.length?'本次工作已全部完成':'本会议暂无安排给你的班次'}</p>`
+  $('view').innerHTML = head + (portal?'':`<nav>${labels.map((label,i)=>`<button data-tab="${i}" aria-pressed="${tab===i}">${label}</button>`).join('')}</nav>`) +
+    `<div class="sheet"><section><h2>${tab===2?'各岗位准备进度':tab===1?'已完成的工作':volunteer?'我的当班任务':'今日会务待办'}　<span class="tag">${tab===2?m.jobs.length+' 项':list.length+' 项'}</span></h2>
+    ${tab===2?overview:tasks}</section><aside><h2>${live?'今日议程':'6 月 18 日议程'}${volunteer?' · 我的班次':''}</h2>${timeline||'<p>暂无关联场次</p>'}</aside></div>`+
+    (portal?`<section class="upcoming"><div class="row" style="border:0;padding:0"><div><small>下一场会议 · 6 月 18 日 · 苏州</small><b>${meetings[1].name}</b></div>
+    <button data-meeting="2">${meetings[1].jobs.filter(pending).length} 项待办　→</button></div></section>`:'')
 }
 function change(){detail.close();tab=0;render()}
 meeting.onchange = role.onchange = change
@@ -102,7 +167,7 @@ $('view').onclick = event => {
   $('check').checked=$('check').disabled=$('complete').hidden=done.has(job)
   $('complete').onclick=()=>{
     if(!$('check').checked){$('error').textContent='请先核对任务内容，再勾选确认。';$('check').focus();return}
-    done.add(job);detail.close();render();document.querySelector('[aria-pressed=true]').focus()
+    done.add(job);detail.close();render();document.querySelector('[aria-pressed=true], [data-meeting="1"]').focus()
   }
   detail.showModal()
 }
