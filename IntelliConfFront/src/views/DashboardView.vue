@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Bell, ChatLineRound, EditPen, MagicStick, Message, Setting, Tickets, User, UserFilled } from '@element-plus/icons-vue'
+import { Bell, MagicStick, Message, Setting, Tickets, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
 import http from '../core/workflowHttp'
 import ToolHistory from '../tools/ToolHistory.vue'
@@ -736,10 +736,6 @@ const canCompleteTask = computed(() => {
   return true
 })
 
-function goPortal() {
-  router.push('/portal')
-}
-
 function selectStage(stageId: number) {
   selectedStageId.value = stageId
   taskFilter.value = 'ALL'
@@ -752,16 +748,8 @@ function goSetup() {
   router.push(conferenceLocation('ConferenceSetup', confId.value))
 }
 
-function goInfo() {
-  router.push(conferenceLocation('ConferenceInfo', confId.value))
-}
-
 function goMailAccount() {
   router.push(conferenceLocation('ConferenceMailAccount', confId.value))
-}
-
-function goMailCompose() {
-  router.push(conferenceLocation('MailCompose', confId.value))
 }
 
 function goMailWorkflow() {
@@ -780,12 +768,6 @@ function goUserManagement() {
   router.push(conferenceLocation('ConferenceUsers', confId.value))
 }
 
-function logout() {
-  localStorage.removeItem('token')
-  localStorage.removeItem('username')
-  router.push('/auth')
-}
-
 watch(taskDrawerVisible, visible => { if (!visible) void inbox.value?.refresh() })
 watch(() => confId.value, loadDashboard, { immediate: true })
 onMounted(() => { clockTimer = setInterval(() => { now.value = Date.now() }, 60000) })
@@ -796,7 +778,6 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
   <div class="console-page" v-loading="loading">
     <header class="console-header">
       <div class="header-left">
-        <el-button :icon="ArrowLeft" text @click="goPortal">我的会议</el-button>
         <div class="title-block">
           <h1 :title="conferenceInfo?.title">{{ conferenceInfo?.shortName || '会议工作台' }} · 工作台</h1>
           <p class="conference-fullname">{{ conferenceInfo?.title }}</p>
@@ -813,16 +794,6 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           :key="conferenceInfo.id" :conference-id="conferenceInfo.id" :zone="conferenceInfo.meetingZone || 'Asia/Shanghai'" @open="openNotice" />
         <el-button :icon="Message" type="primary" @click="goMailReview">{{ conferenceInfo?.organizer ? '邮件待审' : '邮件计划' }}<span v-if="pendingReviewCount">（{{ pendingReviewCount }}）</span></el-button>
         <el-button v-if="canAssignFromList" :icon="Setting" @click="goSetup">流程设置</el-button>
-        <el-dropdown trigger="click">
-          <el-button :icon="Setting">更多</el-button>
-          <template #dropdown><el-dropdown-menu>
-            <el-dropdown-item :icon="EditPen" @click="goInfo">会议信息</el-dropdown-item>
-            <el-dropdown-item :icon="EditPen" @click="router.push(conferenceLocation('ElectronicSeal', confId))">电子印章</el-dropdown-item>
-            <el-dropdown-item :icon="Message" @click="goMailAccount">会议邮箱</el-dropdown-item>
-            <el-dropdown-item :icon="ChatLineRound" @click="goMailCompose">临时邮件</el-dropdown-item>
-            <el-dropdown-item divided :icon="User" @click="logout">退出登录</el-dropdown-item>
-          </el-dropdown-menu></template>
-        </el-dropdown>
       </div>
     </header>
 
@@ -1322,7 +1293,6 @@ h2 { margin:0; font-size:17px; font-weight:700; }
 @media (max-width:560px) {
   .console-header,.console-main { padding:16px 12px; }
   .header-left { flex-direction:column; gap:6px; }
-  .header-left > .el-button { height:22px; padding:0; }
   .title-block h1 { font-size:20px; }
   .conference-fullname { margin:4px 0; font-size:12px; line-height:1.4; }
   .header-actions { justify-content:flex-start; flex-wrap:nowrap; gap:6px; }

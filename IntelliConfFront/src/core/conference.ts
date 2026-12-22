@@ -22,5 +22,11 @@ export async function resolveConference(shortName: string) {
   if (data.code !== '0' || !/^[1-9][0-9]{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807')) {
     throw new Error(data.message || '无法识别会议')
   }
-  return { id, staffManager: data.data.staffManager === true, access: data.data.dataAccess as DataAccess | undefined, archived: data.data.currentState === 'ARCHIVED' }
+  return {
+    id,
+    title: String(data.data.title || shortName),
+    staffManager: data.data.staffManager === true,
+    access: data.data.dataAccess as DataAccess | undefined,
+    archived: data.data.currentState === 'ARCHIVED',
+  }
 }
