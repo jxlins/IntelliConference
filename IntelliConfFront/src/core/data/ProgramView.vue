@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import BusinessHeader from './BusinessHeader.vue'
+import RecordFilters from './RecordFilters.vue'
+import { matches, useCompactTable } from './listView'
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { conferenceLocation, getConferenceId } from '../../router/navigation'
+import { getConferenceId } from '../../router/navigation'
 import { resolveConference, type DataAccess } from '../conference'
 import http from '../workflowHttp'
 
@@ -14,12 +17,14 @@ interface Change { number:string; revision:number; summary:string; recipients:st
 interface Agenda { slots:Slot[]; changes:Change[]; attendance:string[]; zone:string; archived:boolean }
 const states:Record<string,string> = { PLANNED:'计划中',PRESENTED:'本人报告',SUBSTITUTE:'代讲',ABSENT:'缺席',CANCELLED:'取消' }
 const route = useRoute()
-const router = useRouter()
+const compact = useCompactTable()
+const state = ref('')
 const key = getConferenceId(route.query)
 const id = ref<string>()
 const agenda = ref<Agenda>()
 const edit = ref<Slot>()
 const audience = ref('')
+const search = ref('')
 const room = ref('')
 const day = ref('')
 const access = ref<DataAccess>()
@@ -27,7 +32,9 @@ const tab = ref(route.query.panel === 'delivery' ? 'delivery' : 'schedule')
 const busy = ref(false)
 const error = ref('')
 const slots = computed(() => agenda.value?.slots || [])
-const visible = computed(() => slots.value.filter(s => (!room.value || room.value === s.room) && (!day.value || s.start.startsWith(day.value))))
+const visible = computed(() => slots.value.filter(s =>
+  matches(search.value,s.number,s.room,s.title,s.paper,s.speaker,s.presenter,s.chair)
+  && (!state.value || s.outcome === state.value) && (!room.value || room.value === s.room) && (!day.value || s.start.startsWith(day.value))))
 const delivered = computed(() => slots.value.filter(s => ['PRESENTED','SUBSTITUTE'].includes(s.outcome)))
 const exceptions = computed(() => slots.value.filter(s => ['SUBSTITUTE','ABSENT','CANCELLED'].includes(s.outcome)))
 const eligible = computed(() => agenda.value?.attendance || [])
@@ -60,7 +67,7 @@ async function save() {
     await http.post(`/api/conferences/${id.value}/program`,{ ...edit.value,
       audience:[...new Set(audience.value.split(/[;；,，\n]/).map(x=>x.trim()).filter(Boolean))] })
     edit.value = undefined
-    room.value = day.value = ''
+    room.value = day.value = search.value = state.value = ''
     ElMessage.success('已保存。涉及场次变更时，请到变更通知中核对。')
     await load()
   } catch(e:any) { ElMessage.error(message(e)) }
@@ -104,28 +111,32 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="program" v-loading="busy">
-    <header>
-      <div><small>{{ key }} · {{ agenda?.zone }}</small><h1>议程与现场</h1></div>
-      <div>
-        <el-button @click="router.push(conferenceLocation('Dashboard',key,{resumeTask:route.query.fromTask}))">返回工作台</el-button>
-        <el-button @click="load">刷新</el-button>
-        <el-button type="primary" v-if="access?.programWrite && agenda && !agenda.archived" @click="open()">新增场次</el-button>
-      </div>
-    </header>
-    <el-alert v-if="error" type="error" :title="error" :closable="false" />
-    <el-tabs v-else-if="agenda" v-model="tab">
+  <main class="business-page program" v-loading="busy">
+    <BusinessHeader title="议程与现场" :hint="agenda ? '按会议当地时间显示 · ' + agenda.zone : '安排场次、核对报告和现场结果'"
+      :archived="agenda?.archived" :error="error" :busy="busy" @refresh="load">
+      <el-button type="primary" v-if="access?.programWrite && agenda && !agenda.archived" @click="open()">新增场次</el-button>
+    </BusinessHeader>
+    <el-tabs v-if="agenda" v-model="tab">
       <el-tab-pane label="场次与报告" name="schedule">
-        <div class="filters">
+        <RecordFilters v-model="search" v-model:state="state" :options="states" label="全部结果"
+          placeholder="场次、标题、论文编号、报告人或主持人" :count="visible.length" :total="slots.length" @reset="day = room = ''">
           <el-select v-model="day" clearable placeholder="全部日期" style="width:180px"><el-option v-for="d in new Set(slots.map(s=>s.start.slice(0,10)))" :key="d" :value="d" /></el-select>
           <el-select v-model="room" clearable placeholder="全部会场" style="width:200px"><el-option v-for="r in new Set(slots.map(s=>s.room))" :key="r" :value="r" /></el-select>
-          <span>已报告 {{ delivered.length }} / {{ slots.filter(s=>s.outcome!=='CANCELLED').length }}</span>
-        </div>
-        <el-table :data="visible" stripe empty-text="暂无匹配场次">
-          <el-table-column label="会议当地时间" min-width="165"><template #default="{row}">{{ row.start.replace('T',' ').slice(0,16) }}<br/>至 {{ row.end.replace('T',' ').slice(0,16) }}</template></el-table-column>
-          <el-table-column label="场次 / 会场" min-width="150"><template #default="{row}">{{ row.number }} · {{ row.room }}<br/>{{ row.title }}</template></el-table-column>
-          <el-table-column label="报告人 / 主持人" min-width="190"><template #default="{row}">{{ row.presenter || row.speaker }}<br/>{{ row.chair }}</template></el-table-column>
-          <el-table-column label="实际结果" width="110"><template #default="{row}">{{ states[row.outcome] }}</template></el-table-column>
+        </RecordFilters>
+        <p>已报告 {{ delivered.length }} / {{ slots.filter(s=>s.outcome!=='CANCELLED').length }} 场（全部会场，不含已取消场次）</p>
+        <el-table :data="visible" stripe :empty-text="slots.length ? '没有匹配的场次，请调整筛选' : '尚未安排场次'">
+          <el-table-column v-if="compact" label="议程与报告" min-width="140">
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.number }} · {{ row.title }}</strong>
+              <span>{{ row.start.replace('T',' ').slice(0,16) }} 至 {{ row.end.replace('T',' ').slice(0,16) }}</span>
+              <span>{{ row.room }} · {{ states[row.outcome] }}</span>
+              <span>报告人 · {{ row.presenter || row.speaker }}</span><span>主持人 · {{ row.chair }}</span></div></template>
+          </el-table-column>
+          <template v-else>
+            <el-table-column label="会议当地时间" min-width="165"><template #default="{row}">{{ row.start.replace('T',' ').slice(0,16) }}<br/>至 {{ row.end.replace('T',' ').slice(0,16) }}</template></el-table-column>
+            <el-table-column label="场次 / 会场" min-width="150"><template #default="{row}">{{ row.number }} · {{ row.room }}<br/>{{ row.title }}</template></el-table-column>
+            <el-table-column label="报告人 / 主持人" min-width="190"><template #default="{row}">{{ row.presenter || row.speaker }}<br/>{{ row.chair }}</template></el-table-column>
+            <el-table-column label="实际结果" width="110"><template #default="{row}">{{ states[row.outcome] }}</template></el-table-column>
+          </template>
           <el-table-column v-if="access?.programWrite && !agenda.archived" fixed="right" width="115"><template #default="{row}"><el-button link type="primary" @click="open(row)">调整 / 登记</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
@@ -169,7 +180,6 @@ onMounted(load)
 </template>
 
 <style scoped>
-.program{max-width:1180px;margin:30px auto;padding:0 20px;color:#153853}
 header,.filters{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:20px}
 h1{font-size:26px;margin:6px 0}
 p,small{color:#506779;line-height:1.7;overflow-wrap:anywhere}

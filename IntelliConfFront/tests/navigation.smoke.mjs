@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
+import { checkBusinessPages, businessFixture } from './businessPages.mjs'
 
 const app = readFileSync('dist/index.html', 'utf8')
 const dateAfter = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
@@ -14,7 +15,7 @@ const conferences = ['A', 'B'].map((shortName, i) => ({
   currentState:'PREPARING', meetingZone:'Asia/Shanghai',
   organizer: !i, setupStatus: 'TASK_GENERATED', startTime: dateAfter(i ? -12 : 7),
   endTime: dateAfter(i ? -10 : 9), city: i ? '苏州' : '杭州',
-  dataAccess: { operations: [], programRead: !i, paperRead: !i },
+  dataAccess: { operations: i ? [] : ['VENUE'], programRead: !i, paperRead: !i },
 }))
 const tasks = [
   {taskName:'核对主旨报告人',personalState:'ASSIGNED',taskStatus:'REJECTED',reviewComment:'请补充报告题目',days:-1},
@@ -24,7 +25,7 @@ const tasks = [
   {taskName:'预订会场',taskStatus:'COMPLETED',days:-6},
   {taskName:'取消的安排',taskStatus:'CANCELLED',days:-9},
 ].map((item,i) => ({
-  taskId:i+1, stageId:1, principalRole:'SECRETARY', taskStatus:'IN_PROGRESS',
+  taskId:i+1, taskCode:i ? 'OTHER' : 'CONFIRM_CONFERENCE_COMMITTEE', stageId:1, principalRole:'SECRETARY', taskStatus:'IN_PROGRESS',
   plannedEndTime:dateAfter(item.days)+' 12:00:00', principalUserId:i===3 ? null : 10,
   principalName:i===3 ? '' : '会务组', ...item,
 }))
@@ -206,6 +207,7 @@ async function exercise() {
   frame.src = '/dashboard?confId=B'
   await wait(() => get('.personal .el-empty'), 'clear previous meeting')
   if (doc().body.innerText.includes('审核嘉宾名单')) throw Error('previous meeting tasks leaked')
+  await checkBusinessPages({frame,get,wait,input,button,doc,click})
   document.body.textContent = 'PASS'
 }
 
@@ -234,6 +236,8 @@ const server = createServer((req, res) => {
   }
   if (path.startsWith('/api/') || path.startsWith('/invitation/')) {
     res.setHeader('Content-Type', 'application/json')
+    const fixture = businessFixture(path)
+    if (fixture) return res.end(JSON.stringify({code:'0',data:fixture}))
     const detail = path.match(/^\/api\/conferences\/(\d+)\/tasks\/(\d+)$/)
     if (detail) {
       const id = Number(detail[2])
@@ -326,7 +330,8 @@ const server = createServer((req, res) => {
   if (path !== '/run') return res.end(app)
   const width = Number(url.searchParams.get('width'))
   res.end(`<img hidden src="/pending"><iframe width="${width}" height="810" src="/tools?confId=A&fromTask=42"></iframe>
-    <script>(${exercise})().catch(e=>document.body.textContent='FAIL '+e.message).finally(()=>fetch('/finish'))</script>`)
+    <script>${checkBusinessPages}
+    (${exercise})().catch(e=>document.body.textContent='FAIL '+e.message).finally(()=>fetch('/finish'))</script>`)
 })
 
 server.listen(0, '127.0.0.1')

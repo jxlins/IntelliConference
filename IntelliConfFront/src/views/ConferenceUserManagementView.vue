@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, CircleCheck, EditPen, MagicStick, Message, Plus, Promotion, Refresh, Search, UserFilled } from '@element-plus/icons-vue'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
+import RecordFilters from '../core/data/RecordFilters.vue'
+import { matches, useCompactTable } from '../core/data/listView'
+import { CircleCheck, EditPen, MagicStick, Message, Plus, Promotion, Refresh, Search, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
@@ -86,6 +89,15 @@ const router = useRouter()
 
 const confShortName = computed(() => getConferenceId(route.query))
 const conferenceId = ref<number | null>(null)
+const compact = useCompactTable()
+const archived = ref(false)
+const staff = ref(false)
+const problem = ref('')
+const participantError = ref('')
+const committeeError = ref('')
+const roleQuery = ref('')
+const roleState = ref('')
+let lastSearch = 0
 const conferenceTitle = ref('')
 
 const loading = ref(false)
@@ -289,6 +301,18 @@ const committeeGroups = computed(() => {
   })
   return Array.from(groups.values())
 })
+const filteredGroups = computed(() => committeeGroups.value.map(group => ({
+  ...group, roles:group.roles.filter(role => {
+    const members = [...role.accepted,...role.pending]
+    const filled = role.accepted.some(member => member.invitationId > 0)
+    if (roleState.value === 'missing' && (!role.isRequired || filled)) return false
+    if (roleState.value === 'waiting' && !role.pending.some(item => item.invitationStatus === 'SENT')) return false
+    const roleFields = [group.name,role.roleName,role.roleCode]
+    return matches(roleQuery.value,...roleFields) || members.some(m =>
+      matches(roleQuery.value,...roleFields,m.inviteeName,m.inviteeEmail,m.inviteeAffiliation))
+  })
+})).filter(group => group.roles.length))
+
 const participantTotalDisplay = computed(() => {
   if (roleFilter.value !== 'ALL') {
     return participantRecords.value.filter(item => item.role === roleFilter.value).length
@@ -438,6 +462,7 @@ function getInviteStatusTag(status?: string): 'success' | 'danger' | 'warning' |
 
 async function loadCommittee() {
   if (!conferenceId.value) return
+  committeeError.value = ''
   committeeLoading.value = true
   try {
     const [legacyMembers] = await Promise.all([
@@ -446,7 +471,10 @@ async function loadCommittee() {
     ])
     committeeList.value = legacyMembers
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || '加载委员会列表失败')
+    committeeList.value = []
+    committeeRoles.value = []
+    committeeInvitations.value = []
+    committeeError.value = err.response?.data?.message || err.message || '加载委员会列表失败'
   } finally {
     committeeLoading.value = false
   }
@@ -454,6 +482,8 @@ async function loadCommittee() {
 
 async function loadParticipants() {
   if (!conferenceId.value) return
+  const request = ++lastSearch
+  participantError.value = ''
   participantLoading.value = true
   try {
     const apiPageSize = 100
@@ -469,13 +499,17 @@ async function loadParticipants() {
       )
       remaining.forEach(page => records.push(...(page?.records || [])))
     }
+    if (request !== lastSearch) return
     participantUseLocalPaging.value = true
     participantRecords.value = records
     participantTotal.value = Number(firstPage?.total ?? records.length)
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || '加载参会者列表失败')
+    if (request !== lastSearch) return
+    participantRecords.value = []
+    participantTotal.value = 0
+    participantError.value = err.response?.data?.message || err.message || '加载参会者列表失败'
   } finally {
-    participantLoading.value = false
+    if (request === lastSearch) participantLoading.value = false
   }
 }
 
@@ -487,20 +521,21 @@ async function loadData() {
 
   loading.value = true
   try {
+    problem.value = ''
     const conf = await apiGetConferenceByShortName(confShortName.value)
+    archived.value = conf.currentState === 'ARCHIVED'
+    staff.value = !!conf.staffManager && !archived.value
     conferenceId.value = conf.id
     conferenceTitle.value = conf.title || conf.shortName || confShortName.value
     await Promise.all([loadCommittee(), loadParticipants()])
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || '加载会议数据失败')
+    problem.value = err.response?.data?.message || err.message || '加载会议数据失败'
+    conferenceId.value = null
   } finally {
     loading.value = false
   }
 }
 
-function handleBack() {
-  router.push(conferenceLocation('Dashboard', confShortName.value))
-}
 
 function handleSearch() {
   participantPage.value = 1
@@ -920,37 +955,14 @@ onBeforeUnmount(stopDiscoveryPolling)
 </script>
 
 <template>
-  <div class="user-mgmt-page" v-loading="loading">
-    <header class="top-bar">
-      <div class="title-row">
-        <el-button :icon="ArrowLeft" text @click="handleBack">返回控制台</el-button>
-        <div>
-          <p class="eyebrow">Conference Console</p>
-          <h1>会议用户管理</h1>
-          <span>{{ conferenceTitle }}</span>
-        </div>
-      </div>
-      <div class="headline-actions">
-        <div class="headline-card">
-          <el-icon><UserFilled /></el-icon>
-          <div>
-            <strong>{{ committeeCount }}</strong>
-            <p>委员会成员</p>
-          </div>
-        </div>
-        <div class="headline-card">
-          <el-icon><UserFilled /></el-icon>
-          <div>
-            <strong>{{ participantCount }}</strong>
-            <p>参会者</p>
-          </div>
-        </div>
-      </div>
-    </header>
-
-    <section class="content-panel">
+  <div class="user-mgmt-page business-page" v-loading="loading">
+    <BusinessHeader title="参会者与委员会" :hint="conferenceTitle || confShortName" :archived="archived"
+      :busy="loading" :error="problem" @refresh="loadData">
+      <el-button v-if="staff && !problem" type="primary" @click="router.push(conferenceLocation('ConferenceCommitteeInit',confShortName))">管理邀请</el-button>
+    </BusinessHeader>
+    <section v-if="conferenceId && !problem" class="content-panel">
       <el-tabs v-model="activeTab" class="user-tabs">
-        <el-tab-pane label="委员会" name="committee">
+        <el-tab-pane :label="'委员会 · ' + committeeCount" name="committee">
           <div class="panel-head">
             <div>
               <h3>按委员会角色管理成员</h3>
@@ -959,19 +971,14 @@ onBeforeUnmount(stopDiscoveryPolling)
             <el-button :icon="Refresh" :loading="committeeLoading" @click="loadCommittee">刷新状态</el-button>
           </div>
 
-          <el-alert
-            title="邀请闭环：填写受邀人 → 发送邀请邮件 → 对方使用被邀请邮箱登录并同意 → 正式成为委员会成员"
-            type="info"
-            :closable="false"
-            show-icon
-            class="committee-alert"
-          />
-
-          <div class="committee-groups" v-loading="committeeLoading">
-            <section v-for="group in committeeGroups" :key="group.key" class="committee-group">
+          <el-alert v-if="committeeError" :title="committeeError" type="error" :closable="false" />
+          <RecordFilters v-else v-model="roleQuery" v-model:state="roleState"
+            :options="{ missing:'必需岗位空缺',waiting:'等待回复' }" label="全部岗位"
+            placeholder="岗位、委员姓名、单位或邮箱" :count="filteredGroups.reduce((n,g)=>n+g.roles.length,0)" :total="committeeRoles.length" />
+          <div v-if="!committeeError" class="committee-groups" v-loading="committeeLoading">
+            <section v-for="group in filteredGroups" :key="group.key" class="committee-group">
               <div class="committee-group-head">
                 <div>
-                  <span>{{ group.key.replace(/_/g, ' ') }}</span>
                   <h4>{{ group.name }}</h4>
                 </div>
                 <small>{{ group.roles.length }} 个角色</small>
@@ -987,17 +994,17 @@ onBeforeUnmount(stopDiscoveryPolling)
                           <strong>{{ role.roleName }}</strong>
                           <el-tag v-if="role.isRequired" size="small" type="danger" effect="plain">必需角色</el-tag>
                         </div>
-                        <p>{{ role.roleDesc || '负责该角色对应的会议事务' }}</p>
+                        <p>{{ role.roleDesc || '负责该岗位的会议任务' }}</p>
                       </div>
                     </div>
-                    <el-button :icon="Plus" type="primary" plain @click="openInviteDialog(role)">添加成员</el-button>
+                    <el-button v-if="staff" :icon="Plus" type="primary" plain @click="openInviteDialog(role)">邀请成员</el-button>
                   </div>
 
                   <div class="role-members">
                     <div v-for="member in role.accepted" :key="member.invitationId" class="member-chip accepted">
                       <span class="member-state"><el-icon><CircleCheck /></el-icon></span>
                       <div><strong>{{ member.inviteeName || member.inviteeEmail }}</strong><small>{{ member.inviteeEmail }} · {{ member.invitationId > 0 ? '已正式加入' : '历史名单，需关联账号后才能指派' }}</small></div>
-                      <el-button v-if="member.invitationId > 0" text type="danger" @click="deleteCommitteeInvitation(member)">删除</el-button>
+                      <el-button v-if="staff && member.invitationId > 0" text type="danger" @click="deleteCommitteeInvitation(member)">删除</el-button>
                     </div>
                     <div v-for="invitation in role.pending" :key="invitation.invitationId" class="member-chip pending">
                       <span class="member-state"><el-icon><Message /></el-icon></span>
@@ -1009,7 +1016,7 @@ onBeforeUnmount(stopDiscoveryPolling)
                         {{ getInvitationStatusLabel(invitation.invitationStatus) }}
                       </el-tag>
                       <el-button
-                        v-if="['DRAFT', 'SENT', 'EXPIRED'].includes(invitation.invitationStatus)"
+                        v-if="staff && ['DRAFT', 'SENT', 'EXPIRED'].includes(invitation.invitationStatus)"
                         text
                         type="primary"
                         :loading="inviteSendingId === invitation.invitationId"
@@ -1017,7 +1024,7 @@ onBeforeUnmount(stopDiscoveryPolling)
                       >
                         {{ invitation.invitationStatus === 'DRAFT' ? '发送' : '重发' }}
                       </el-button>
-                      <el-button text type="danger" @click="deleteCommitteeInvitation(invitation)">删除</el-button>
+                      <el-button v-if="staff" text type="danger" @click="deleteCommitteeInvitation(invitation)">删除</el-button>
                     </div>
                     <div v-if="role.accepted.length === 0 && role.pending.length === 0" class="role-empty">
                       暂无成员或待处理邀请
@@ -1027,10 +1034,10 @@ onBeforeUnmount(stopDiscoveryPolling)
               </div>
             </section>
           </div>
-          <el-empty v-if="!committeeLoading && committeeGroups.length === 0" description="暂无可用委员会角色" />
+          <el-empty v-if="!committeeLoading && !committeeError && !filteredGroups.length" :description="committeeGroups.length ? '没有匹配的岗位' : '暂无可用委员会角色'" />
         </el-tab-pane>
 
-        <el-tab-pane label="参会者" name="participants">
+        <el-tab-pane :label="'参会者 · ' + participantCount" name="participants">
           <div class="lifecycle-panel">
             <div class="lifecycle-heading">
               <div>
@@ -1064,8 +1071,8 @@ onBeforeUnmount(stopDiscoveryPolling)
               <p>支持按姓名、邮箱、单位或角色检索。</p>
             </div>
             <div class="search-row">
-              <el-button :icon="MagicStick" type="success" @click="openDiscoveryDialog">发现潜在投稿者</el-button>
-              <el-button :icon="Plus" type="primary" @click="openAddDialog">添加参会者</el-button>
+              <el-button v-if="!archived" :icon="MagicStick" type="success" @click="openDiscoveryDialog">发现潜在投稿者</el-button>
+              <el-button v-if="!archived" :icon="Plus" type="primary" @click="openAddDialog">添加参会者</el-button>
               <el-select v-model="roleFilter" style="width: 150px" aria-label="人员阶段筛选" @change="participantPage = 1">
                 <el-option label="全部阶段" value="ALL" />
                 <el-option v-for="item in roleOptions" :key="item.value" :label="item.label" :value="item.value" />
@@ -1073,7 +1080,7 @@ onBeforeUnmount(stopDiscoveryPolling)
               <el-input
                 v-model="participantKeyword"
                 clearable
-                placeholder="搜索参会者"
+                placeholder="姓名、邮箱或单位" @clear="handleSearch"
                 class="search-input"
                 @keyup.enter="handleSearch"
               />
@@ -1082,23 +1089,30 @@ onBeforeUnmount(stopDiscoveryPolling)
             </div>
           </div>
 
-          <el-table :data="participants" border class="table" v-loading="participantLoading">
+          <el-alert v-if="participantError" :title="participantError" type="error" :closable="false"><el-button @click="loadParticipants">重试</el-button></el-alert>
+          <el-table v-else :empty-text="participantKeyword || roleFilter !== 'ALL' ? '没有匹配的参会者，请重置筛选' : '暂无参会者'" :data="participants" border class="table" v-loading="participantLoading">
+            <el-table-column v-if="compact" label="参会者" min-width="140">
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.name }} · {{ getParticipantRoleLabel(row.role) }}</strong>
+              <span>{{ row.email }}</span><span>{{ row.institution }}</span><span>{{ formatDateTime(row.createTime) }}</span></div></template>
+          </el-table-column>
+          <template v-else>
             <el-table-column prop="name" label="姓名" min-width="120" />
-            <el-table-column prop="email" label="邮箱" min-width="220" />
-            <el-table-column prop="institution" label="单位" min-width="160" />
-            <el-table-column label="当前阶段" min-width="140">
-              <template #default="scope">
-                <el-tag :type="getParticipantRoleType(scope.row.role)" effect="light" round>
-                  {{ getParticipantRoleLabel(scope.row.role) }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="加入时间" min-width="160">
-              <template #default="scope">
-                {{ formatDateTime(scope.row.createTime) }}
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" min-width="220" fixed="right">
+              <el-table-column prop="email" label="邮箱" min-width="220" />
+              <el-table-column prop="institution" label="单位" min-width="160" />
+              <el-table-column label="当前阶段" min-width="140">
+                <template #default="scope">
+                  <el-tag :type="getParticipantRoleType(scope.row.role)" effect="light" round>
+                    {{ getParticipantRoleLabel(scope.row.role) }}
+                  </el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column label="加入时间" min-width="160">
+                <template #default="scope">
+                  {{ formatDateTime(scope.row.createTime) }}
+                </template>
+              </el-table-column>
+          </template>
+          <el-table-column v-if="!archived" label="操作" :width="compact ? 112 : 220" fixed="right">
               <template #default="scope">
                 <el-button :icon="EditPen" link @click="openEditDialog(scope.row)">编辑</el-button>
                 <el-button
@@ -1114,12 +1128,11 @@ onBeforeUnmount(stopDiscoveryPolling)
               </template>
             </el-table-column>
           </el-table>
-          <el-empty v-if="!participantLoading && participants.length === 0" description="暂无参会者" />
 
           <div class="pager">
             <el-pagination
               background
-              layout="total, sizes, prev, pager, next, jumper"
+              :pager-count="5" :layout="compact ? 'total, prev, pager, next' : 'total, sizes, prev, pager, next, jumper'"
               :total="participantTotalDisplay"
               :page-size="participantSize"
               :current-page="participantPage"
@@ -1415,86 +1428,13 @@ onBeforeUnmount(stopDiscoveryPolling)
 </template>
 
 <style scoped>
-.user-mgmt-page {
-  min-height: 100vh;
-  padding: 24px 28px 48px;
-  background: radial-gradient(circle at top left, #fff4e6 0%, #f8f9ff 40%, #eef6ff 100%);
-  color: #1a2033;
-  font-family: "Sora", "Noto Sans SC", sans-serif;
-}
-
-.top-bar {
-  display: flex;
-  justify-content: space-between;
-  gap: 20px;
-  align-items: flex-start;
-  margin-bottom: 24px;
-  flex-wrap: wrap;
-}
-
-.title-row {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-}
-
-.title-row h1 {
-  margin: 6px 0 4px;
-  font-size: 28px;
-  letter-spacing: 0.4px;
-}
-
-.title-row span {
-  color: #5b647a;
-  font-size: 14px;
-}
-
-.eyebrow {
-  text-transform: uppercase;
-  letter-spacing: 2px;
-  font-size: 11px;
-  color: #9aa4b2;
-  margin: 0;
-}
-
-.headline-actions {
-  display: grid;
-  grid-auto-flow: column;
-  gap: 12px;
-}
-
-.headline-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.7);
-  box-shadow: 0 12px 30px rgba(23, 32, 62, 0.08);
-  backdrop-filter: blur(6px);
-}
-
-.headline-card strong {
-  font-size: 20px;
-}
-
-.headline-card p {
-  margin: 0;
-  font-size: 12px;
-  color: #637083;
-}
-
 .content-panel {
   background: #ffffff;
   border-radius: 18px;
   padding: 16px 18px 24px;
   box-shadow: 0 18px 40px rgba(23, 32, 62, 0.08);
-  animation: riseIn 320ms ease-out;
 }
 
-.committee-alert {
-  margin-bottom: 18px;
-}
 
 .committee-groups {
   display: grid;
@@ -1907,26 +1847,7 @@ onBeforeUnmount(stopDiscoveryPolling)
 .author-keywords { display: flex; gap: 6px; flex-wrap: wrap; }
 .author-detail ul { margin: 0; padding-left: 18px; line-height: 1.8; }
 
-@keyframes riseIn {
-  from {
-    opacity: 0.75;
-    transform: translateY(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 @media (max-width: 768px) {
-  .user-mgmt-page {
-    padding: 20px 16px 36px;
-  }
-
-  .headline-actions {
-    grid-auto-flow: row;
-  }
-
   .lifecycle-heading {
     align-items: flex-start;
     flex-direction: column;
@@ -1976,4 +1897,7 @@ onBeforeUnmount(stopDiscoveryPolling)
     grid-template-columns: 1fr;
   }
 }
+.role-card:only-child { grid-column:1/-1 }
+.member-chip { flex-wrap:wrap; overflow-wrap:anywhere }
+@media(max-width:760px){.content-panel { padding:10px }.committee-group,.role-card { min-width:0 }.search-row { flex-wrap:wrap }}
 </style>

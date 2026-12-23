@@ -2,7 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowLeft } from '@element-plus/icons-vue'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
+import RecordFilters from '../core/data/RecordFilters.vue'
+import { matches, useCompactTable } from '../core/data/listView'
 import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
 
@@ -58,6 +60,14 @@ interface CommitteeSummary {
   missingRequiredRoles: Array<{ roleCode: string; roleName: string }>
 }
 
+const compact = useCompactTable()
+const search = ref('')
+const state = ref('')
+const errorMessage = ref('')
+const statuses: Record<string,string> = { DRAFT:'草稿', SENT:'等待回复', ACCEPTED:'已接受', DECLINED:'已拒绝', CANCELLED:'已撤销', EXPIRED:'已过期' }
+const filtered = computed(() => invitations.value.filter(row =>
+  (!state.value || state.value === row.invitationStatus)
+  && matches(search.value,row.inviteeName,row.inviteeEmail,row.inviteeAffiliation,row.roleName)))
 const route = useRoute()
 const router = useRouter()
 
@@ -92,6 +102,7 @@ function returnToTask() {
 
 const loading = ref(false)
 const saving = ref(false)
+const sending = ref(false)
 const conference = ref<ConferenceInfo | null>(null)
 const roles = ref<CommitteeRole[]>([])
 const invitations = ref<CommitteeInvitation[]>([])
@@ -111,7 +122,7 @@ function isSuccess(resp: any) {
 async function loadConference() {
   const response = await http.get(`/api/intelli-conf/v1/conference/${confShortName.value}`)
   if (!isSuccess(response.data)) {
-    throw new Error(response.data?.message || 'Failed to load conference')
+    throw new Error(response.data?.message || '读取会议信息失败')
   }
   conference.value = response.data.data
 }
@@ -136,9 +147,10 @@ async function loadSummary() {
 
 async function loadPage() {
   if (!confShortName.value) {
-    ElMessage.error('Missing conference id')
+    ElMessage.error('缺少会议标识')
     return
   }
+  errorMessage.value = ''
   loading.value = true
   invitations.value = []
   sourceTaskId.value = 0
@@ -156,7 +168,7 @@ async function loadPage() {
     taskStatus.value = task?.taskStatus || ''
     await Promise.all([loadRoles(), loadInvitations(), loadSummary()])
   } catch (error: any) {
-    ElMessage.error(error.message || error.response?.data?.message || 'Failed to load committee setup page')
+    errorMessage.value = error.response?.data?.message || error.message || '加载委员名单失败'
   } finally {
     loading.value = false
   }
@@ -178,35 +190,40 @@ async function saveInvitation() {
       roleDefId: form.value.roleDefId,
     })
     if (!isSuccess(response.data)) {
-      ElMessage.error(response.data?.message || 'Failed to save invitation')
+      ElMessage.error(response.data?.message || '保存邀请失败')
       return
     }
-    ElMessage.success('Invitation draft saved')
+    ElMessage.success('草稿已保存，尚未发送')
     selectedContact.value = ''
     form.value.inviteeName = ''
     form.value.inviteeEmail = ''
     form.value.inviteeAffiliation = ''
     await Promise.all([loadInvitations(), loadSummary()])
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to save invitation')
+    ElMessage.error(error.response?.data?.message || '保存邀请失败')
   } finally {
     saving.value = false
   }
 }
 
 async function sendInvitation(invitationId: number) {
-  if (!conference.value?.id) return
+  const item = invitations.value.find(row => row.invitationId === invitationId)
+  if (!item || !conference.value?.id || sending.value) return
+  const ok = await ElMessageBox.confirm(`将向 ${item.inviteeEmail} 发送「${conference.value.title}」的${item.roleName}邀请。`,
+    '核对收件人和岗位', { confirmButtonText:'确认发送',cancelButtonText:'返回检查' }).catch(() => false)
+  if (!ok) return
+  sending.value = true
   try {
     const response = await http.post(`/api/conferences/${conference.value.id}/committee/invitations/${invitationId}/send`)
     if (isSuccess(response.data)) {
-      ElMessage.success('Invitation sent')
+      ElMessage.success('邀请已发送')
       await Promise.all([loadInvitations(), loadSummary()])
       return
     }
-    ElMessage.error(response.data?.message || 'Failed to send invitation')
+    ElMessage.error(response.data?.message || '发送邀请失败')
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to send invitation')
-  }
+    ElMessage.error(error.response?.data?.message || '发送邀请失败')
+  } finally { sending.value = false }
 }
 
 async function cancelInvitation(invitationId: number) {
@@ -214,13 +231,13 @@ async function cancelInvitation(invitationId: number) {
   try {
     const response = await http.put(`/api/conferences/${conference.value.id}/committee/invitations/${invitationId}/cancel`)
     if (isSuccess(response.data)) {
-      ElMessage.success('Invitation cancelled')
+      ElMessage.success('邀请已撤销')
       await Promise.all([loadInvitations(), loadSummary()])
       return
     }
-    ElMessage.error(response.data?.message || 'Failed to cancel invitation')
+    ElMessage.error(response.data?.message || '撤销邀请失败')
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to cancel invitation')
+    ElMessage.error(error.response?.data?.message || '撤销邀请失败')
   }
 }
 
@@ -263,51 +280,40 @@ function getStatusType(status: string): 'success' | 'warning' | 'danger' | 'info
   return 'info'
 }
 
-function goBack() {
-  router.push(conferenceLocation('Dashboard', confShortName.value))
-}
 
 onMounted(loadPage)
 </script>
 
 <template>
-  <div class="committee-page" v-loading="loading">
-    <div class="top-bar">
-      <el-button :icon="ArrowLeft" text @click="goBack">Back</el-button>
-      <div>
-        <h1>委员会邀请管理</h1>
-        <p>{{ conference?.title || conference?.shortName }}</p>
-      </div>
-    </div>
-
-    <el-alert v-if="!loading && !sourceTaskId" title="请先生成会议任务，再邀请委员会成员" type="warning" :closable="false" />
-    <div v-if="sourceTaskId" class="top-bar">
-      <el-button @click="loadPage">刷新名单与角色</el-button>
-      <el-button type="primary" @click="returnToTask">
-        {{ taskStatus === 'COMPLETED' ? '查看组建记录' : '返回任务核对与提交' }}
+  <div class="committee-page business-page" v-loading="loading">
+    <BusinessHeader title="委员会邀请" hint="先保存草稿，再核对收件人和岗位并发送邀请" :error="errorMessage" :busy="loading" @refresh="loadPage">
+      <el-button v-if="sourceTaskId && !errorMessage" type="primary" @click="returnToTask">
+        {{ taskStatus === 'COMPLETED' ? '查看组建记录' : '核对并提交组建任务' }}
       </el-button>
-    </div>
-    <section class="summary-grid">
+    </BusinessHeader>
+    <el-alert v-if="!loading && !errorMessage && !sourceTaskId" title="请先生成会议任务，再邀请委员会成员" type="warning" :closable="false" />
+    <template v-if="!errorMessage && !loading">
+    <section v-if="summary" class="summary-grid">
       <div class="summary-card">
         <strong>{{ summary?.acceptedRequiredRoleCount || 0 }}/{{ summary?.requiredRoleCount || 0 }}</strong>
-        <span>Required roles confirmed</span>
+        <span>必需岗位已就位</span>
       </div>
       <div class="summary-card">
         <strong>{{ summary?.totalInvitationCount || 0 }}</strong>
-        <span>Total invitations</span>
+        <span>全部邀请</span>
       </div>
       <div class="summary-card">
         <strong>{{ summary?.sentCount || 0 }}</strong>
-        <span>Sent</span>
+        <span>已发送</span>
       </div>
       <div class="summary-card">
         <strong>{{ summary?.acceptedCount || 0 }}</strong>
-        <span>Accepted</span>
+        <span>已接受</span>
       </div>
     </section>
 
     <section v-if="summary?.missingRequiredRoles?.length" class="missing-panel">
-      <h3>Missing required roles</h3>
+      <h3>尚未就位的岗位</h3>
       <el-tag
         v-for="role in summary.missingRequiredRoles"
         :key="role.roleCode"
@@ -324,7 +330,7 @@ onMounted(loadPage)
     <section v-if="sourceTaskId" class="content-grid">
       <div class="panel">
         <h2>邀请委员</h2>
-        <el-form label-width="110px">
+        <el-form label-position="top">
           <el-form-item v-if="conference?.organizer" label="从名册选择">
             <el-select v-model="selectedContact" filterable remote clearable :remote-method="searchContacts"
               placeholder="搜索姓名或邮箱，也可手动填写" @change="chooseContact">
@@ -332,16 +338,16 @@ onMounted(loadPage)
                 :label="[c.name, c.email, c.institution].filter(Boolean).join(' · ')" />
             </el-select>
           </el-form-item>
-          <el-form-item label="Name">
+          <el-form-item label="姓名">
             <el-input v-model="form.inviteeName" />
           </el-form-item>
-          <el-form-item label="Email">
+          <el-form-item label="邮箱">
             <el-input v-model="form.inviteeEmail" />
           </el-form-item>
-          <el-form-item label="Affiliation">
+          <el-form-item label="单位">
             <el-input v-model="form.inviteeAffiliation" />
           </el-form-item>
-          <el-form-item label="Role">
+          <el-form-item label="岗位">
             <el-select v-model="form.roleDefId" style="width: 100%">
               <el-option
                 v-for="role in roles"
@@ -356,21 +362,26 @@ onMounted(loadPage)
       </div>
 
       <div class="panel">
-        <div class="panel-head">
-          <h2>Invitations</h2>
-          <el-button @click="loadInvitations">Refresh</el-button>
-        </div>
-        <el-table :data="invitations" border stripe>
-          <el-table-column prop="inviteeName" label="Name" min-width="120" />
-          <el-table-column prop="inviteeEmail" label="Email" min-width="200" />
-          <el-table-column prop="inviteeAffiliation" label="Affiliation" min-width="160" />
-          <el-table-column prop="roleName" label="Role" min-width="150" />
-          <el-table-column label="Status" width="130">
-            <template #default="{ row }">
-              <el-tag :type="getStatusType(row.invitationStatus)" effect="plain">{{ row.invitationStatus }}</el-tag>
-            </template>
+        <h2>邀请记录</h2>
+        <RecordFilters v-model="search" v-model:state="state" :options="statuses" placeholder="姓名、邮箱、单位或岗位" :count="filtered.length" :total="invitations.length" />
+        <el-table :data="filtered" :empty-text="invitations.length ? '没有匹配的邀请' : '暂无邀请，保存后可在这里发送'" border stripe>
+          <el-table-column v-if="compact" label="受邀人" min-width="140">
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.inviteeName }} · {{ statuses[row.invitationStatus] || row.invitationStatus }}</strong>
+            <span>{{ row.inviteeEmail }}</span><span>{{ row.inviteeAffiliation }} · {{ row.roleName }}</span></div></template>
           </el-table-column>
-          <el-table-column label="岗位管理" width="248" fixed="right">
+          <template v-else>
+            <el-table-column label="受邀人" min-width="165">
+              <template #default="{row}"><div class="compact-row">
+                <strong>{{ row.inviteeName }}</strong><span>{{ row.inviteeEmail }}</span><span>{{ row.inviteeAffiliation }}</span>
+              </div></template>
+            </el-table-column>
+            <el-table-column label="岗位与状态" min-width="120">
+              <template #default="{row}">{{ row.roleName }}<br>
+                <el-tag :type="getStatusType(row.invitationStatus)" effect="plain">{{ statuses[row.invitationStatus] || row.invitationStatus }}</el-tag>
+              </template>
+            </el-table-column>
+          </template>
+          <el-table-column label="岗位管理" :width="compact ? 100 : 190" fixed="right">
             <template #default="{ row }">
               <template v-if="row.invitationStatus === 'ACCEPTED'">
                 <el-button v-if="conference?.organizer && row.roleCode === 'SECRETARY'" link type="primary"
@@ -382,9 +393,9 @@ onMounted(loadPage)
                 v-if="canEditRole(row.roleCode) && ['DRAFT', 'SENT', 'EXPIRED'].includes(row.invitationStatus)"
                 text
                 type="primary"
-                @click="sendInvitation(row.invitationId)"
+                :disabled="sending" @click="sendInvitation(row.invitationId)"
               >
-                {{ row.invitationStatus === 'DRAFT' ? 'Send' : 'Resend' }}
+                {{ row.invitationStatus === 'DRAFT' ? '发送邀请' : '重新发送' }}
               </el-button>
               <el-button
                 v-if="canEditRole(row.roleCode) && ['DRAFT', 'SENT', 'EXPIRED'].includes(row.invitationStatus)"
@@ -392,13 +403,14 @@ onMounted(loadPage)
                 type="danger"
                 @click="cancelInvitation(row.invitationId)"
               >
-                Cancel
+                撤销邀请
               </el-button>
             </template>
           </el-table-column>
         </el-table>
       </div>
     </section>
+    </template>
   </div>
 </template>
 
@@ -470,7 +482,7 @@ onMounted(loadPage)
 
 .content-grid {
   display: grid;
-  grid-template-columns: minmax(320px, 0.9fr) minmax(0, 1.5fr);
+  grid-template-columns:minmax(280px, 1fr) minmax(0, 2fr);
   gap: 18px;
 }
 
@@ -499,4 +511,8 @@ onMounted(loadPage)
     grid-template-columns: 1fr;
   }
 }
+.panel,.summary-card { min-width:0 }
+.content-grid { margin-top:16px }
+.committee-page :deep(.el-alert--info) { color:#405a70 }
+@media(max-width:760px){.summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.panel{padding:12px}}
 </style>

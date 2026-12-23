@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 import http from '../utils/http'
 import { conferenceLocation } from '../router/navigation'
@@ -27,34 +27,43 @@ const accepting = ref(false)
 const declining = ref(false)
 const invite = ref<InviteTokenInfo | null>(null)
 
+const problem = ref('')
+const states:Record<string,string> = {ACCEPTED:'已接受邀请', DECLINED:'已拒绝邀请', CANCELLED:'邀请已撤销', EXPIRED:'邀请已过期，请联系会议秘书重新发送'}
+const available = computed(() => invite.value?.invitationStatus === 'SENT' && !invite.value.expired)
+let version = 0
 function isSuccess(resp: any) {
   return resp?.success || resp?.code === '0'
 }
 
 async function loadInvite() {
+  const request = ++version
+  invite.value = null
+  problem.value = ''
+  loading.value = false
   const token = String(route.query.token || '')
   if (!token) {
-    ElMessage.error('邀请链接无效，缺少邀请凭证')
+    problem.value = '邀请链接缺少凭证，请打开邀请邮件中的完整链接'
     return
   }
   loading.value = true
   try {
     const response = await axios.get(`/api/committee-invitations/token/${token}`)
-    if (isSuccess(response.data)) {
+    if (request !== version) return
+    if (isSuccess(response.data) && response.data.data) {
       invite.value = response.data.data
     } else {
-      ElMessage.error(response.data?.message || '加载邀请信息失败')
+      problem.value = response.data?.message || '加载邀请信息失败'
     }
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || '加载邀请信息失败')
+    if (request === version) problem.value = error.response?.data?.message || '加载邀请信息失败'
   } finally {
-    loading.value = false
+    if (request === version) loading.value = false
   }
 }
 
 async function acceptInvite() {
   const token = String(route.query.token || '')
-  if (!token) return
+  if (!token || accepting.value || declining.value || !available.value) return
   if (!localStorage.getItem('token')) {
     router.push(`/auth?token=${encodeURIComponent(token)}&mode=accept`)
     return
@@ -88,7 +97,10 @@ async function acceptInvite() {
 
 async function declineInvite() {
   const token = String(route.query.token || '')
-  if (!token) return
+  if (!token || accepting.value || declining.value || !available.value) return
+  if (!await ElMessageBox.confirm('确定拒绝「' + invite.value?.conferenceName + '」的邀请吗？','拒绝邀请',
+    { confirmButtonText:'确认拒绝', cancelButtonText:'返回' }).catch(() => false)) return
+  if (token !== route.query.token) return
   declining.value = true
   try {
     const response = await axios.post(`/api/committee-invitations/token/${token}/decline`, {})
@@ -97,7 +109,7 @@ async function declineInvite() {
       await loadInvite()
       return
     }
-    ElMessage.error(response.data?.message || 'Failed to decline invitation')
+    ElMessage.error(response.data?.message || '拒绝邀请失败')
   } catch (error: any) {
     ElMessage.error(error.response?.data?.message || '拒绝邀请失败')
   } finally {
@@ -105,27 +117,33 @@ async function declineInvite() {
   }
 }
 
-onMounted(loadInvite)
+watch(() => route.query.token,loadInvite,{immediate:true})
 </script>
 
 <template>
   <div class="invite-page" v-loading="loading">
     <section class="invite-card">
-      <p class="eyebrow">COMMITTEE INVITATION</p>
+      <p class="eyebrow">IntelliConf · 委员会邀请</p>
       <h1>{{ invite?.conferenceName || '会议委员会邀请' }}</h1>
       <div v-if="invite" class="invite-meta">
         <span>{{ invite.roleName }}</span>
         <span>{{ invite.committeeName }}</span>
         <span>{{ invite.inviteeEmail }}</span>
       </div>
-      <div v-if="invite" class="invite-notice">
-        您受邀担任<strong>{{ invite.roleName }}</strong>。接受后系统才会将您加入委员会，并向您展示该角色需要处理的会议事务。
+      <el-alert v-if="problem" type="error" :closable="false" :title="problem">
+        <el-button v-if="route.query.token" @click="loadInvite">重新加载</el-button>
+      </el-alert>
+      <div v-if="invite && !available" class="invite-notice">{{ states[invite.invitationStatus] || (invite.expired ? states.EXPIRED : '当前邀请不可操作') }}</div>
+      <template v-if="invite && available">
+      <div class="invite-notice">
+        您受邀担任<strong>{{ invite.roleName }}</strong>。接受后系统才会将您加入委员会，并向您展示该角色需要处理的会议任务。
       </div>
       <p class="invite-desc">请使用受邀邮箱 <strong>{{ invite?.inviteeEmail }}</strong> 登录或注册后确认。</p>
       <div class="actions">
-        <el-button type="primary" :loading="accepting" :disabled="invite?.expired || invite?.invitationStatus !== 'SENT'" @click="acceptInvite">同意并加入委员会</el-button>
-        <el-button :loading="declining" :disabled="invite?.expired || invite?.invitationStatus !== 'SENT'" @click="declineInvite">拒绝邀请</el-button>
+        <el-button type="primary" :loading="accepting" :disabled="accepting || declining" @click="acceptInvite">同意并加入委员会</el-button>
+        <el-button :loading="declining" :disabled="accepting || declining" @click="declineInvite">拒绝邀请</el-button>
       </div>
+      </template>
     </section>
   </div>
 </template>
@@ -192,4 +210,10 @@ onMounted(loadInvite)
   gap: 12px;
   margin-top: 24px;
 }
+.invite-page { --el-color-primary:#087568; box-sizing:border-box }
+.invite-card { box-sizing:border-box; min-width:0; overflow-wrap:anywhere; border-top:5px solid #087568 }
+.eyebrow { color:#087568 }
+.actions { flex-wrap:wrap }
+.actions :deep(.el-button) { min-height:44px; margin:0 }
+@media(max-width:600px){.invite-page,.invite-card{padding:16px}}
 </style>

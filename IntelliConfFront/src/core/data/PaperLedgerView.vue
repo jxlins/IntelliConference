@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import BusinessHeader from './BusinessHeader.vue'
+import RecordFilters from './RecordFilters.vue'
+import { matches, useCompactTable } from './listView'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -9,8 +12,14 @@ import { getConferenceId } from '../../router/navigation'
 interface Paper { number: string; title: string; decision: string; authors: string[] }
 interface Change { paper: Paper; status: string }
 const route = useRoute()
+const compact = useCompactTable()
+const state = ref('')
 const shortName = computed(() => getConferenceId(route.query))
+const search = ref('')
+const archivedPage = ref(false)
 const papers = ref<Paper[]>([])
+const filtered = computed(() => papers.value.filter(row => (!state.value || row.decision === state.value)
+  && matches(search.value,row.number,row.title,...row.authors)))
 const text = ref('')
 const preview = ref<Change[]>([])
 const canImport = ref(false)
@@ -37,12 +46,14 @@ let latest = 0
 async function request(action: 'list' | 'preview' | 'confirm') {
   const id = ++latest
   const key = shortName.value
+  if (action === 'list') { papers.value = []; preview.value = []; canImport.value = false }
   busy.value = true
   problem.value = ''
   try {
     const { id:conferenceId, access, archived } = await resolveConference(key)
     if (id !== latest || key !== shortName.value) return
-    canImport.value = !!access?.paperWrite && !archived
+    archivedPage.value = archived
+    canImport.value = !!access?.paperRead && !!access.paperWrite && !archived
     if (!access?.paperRead || (action !== 'list' && !canImport.value)) throw new Error('无权执行此操作')
     const url = `/api/conferences/${conferenceId}/papers`
     if (action !== 'list') {
@@ -81,11 +92,10 @@ watch(shortName, () => {
 </script>
 
 <template>
-  <main class="ledger">
-    <h1>论文与作者</h1>
-    <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
-    <el-card v-if="canImport" shadow="never">
-      <h2>从电子表格粘贴</h2>
+  <main class="business-page ledger">
+    <BusinessHeader title="论文与作者" hint="查找稿件并核对作者署名顺序" :busy="busy" :error="problem" :archived="archivedPage" @refresh="request('list')" />
+    <details v-if="canImport" class="import-panel" :open="!!text">
+      <summary>从电子表格导入论文</summary>
       <p>每篇一行，不含表头。按编号、标题、状态、作者邮箱的顺序复制四列。同稿作者按署名顺序用分号分隔，邮箱须已加入本会议。</p>
       <p>状态可填 PENDING、ACCEPTED、REJECTED 或 WITHDRAWN。已有编号如有变更，整批暂停写入。</p>
       <el-input v-model="text" type="textarea" :rows="4" :disabled="busy"
@@ -100,24 +110,29 @@ watch(shortName, () => {
         <el-table-column prop="paper.title" label="标题" />
         <el-table-column prop="status" label="核对结果" />
       </el-table>
-    </el-card>
-    <h2>本会议论文 · {{ papers.length }} 篇</h2>
-    <el-table :data="papers" stripe empty-text="暂无论文">
-      <el-table-column prop="number" label="编号" width="120" />
-      <el-table-column prop="title" label="论文标题" min-width="200" />
-      <el-table-column label="状态" width="110"><template #default="{ row }">{{ decisions[row.decision] }}</template></el-table-column>
-      <el-table-column label="作者邮箱（按署名排序）" min-width="220">
-        <template #default="{ row }">{{ row.authors.join('、') }}</template>
-      </el-table-column>
-    </el-table>
+    </details>
+    <RecordFilters v-if="!problem || papers.length" v-model="search" v-model:state="state" :options="decisions"
+      placeholder="论文编号、标题或作者邮箱" :count="filtered.length" :total="papers.length" />
+    <el-table v-if="!problem || papers.length" :data="filtered" stripe :empty-text="papers.length ? '没有匹配的论文，请调整筛选' : '暂无论文'">
+      <el-table-column v-if="compact" label="稿件与署名" min-width="140">
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.number }} · {{ row.title }}</strong><span>{{ decisions[row.decision] }}</span><span>{{ row.authors.join('、') }}</span></div></template>
+          </el-table-column>
+          <template v-else>
+            <el-table-column prop="number" label="编号" width="120" />
+        <el-table-column prop="title" label="论文标题" min-width="200" />
+        <el-table-column label="状态" width="110"><template #default="{ row }">{{ decisions[row.decision] }}</template></el-table-column>
+        <el-table-column label="作者邮箱（按署名排序）" min-width="220">
+          <template #default="{ row }">{{ row.authors.join('、') }}</template>
+        </el-table-column>
+          </template>
+          </el-table>
   </main>
 </template>
 
 <style scoped>
-.ledger { max-width: 1120px; margin: 32px auto; padding: 0 20px; color: #16324d; }
 h1 { font-size: 26px; }
-h2 { font-size: 18px; margin: 24px 0 12px; }
-.el-card h2 { margin-top: 0; }
+.import-panel { padding:16px; border-radius:12px; background:white; border:1px solid #dce5ef }
+summary { cursor:pointer; color:#087568; font-weight:600 }
 p { color: #52667c; line-height: 1.65; font-size: 14px; }
 .actions { margin: 16px 0; }
 </style>

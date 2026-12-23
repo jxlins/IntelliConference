@@ -1,0 +1,77 @@
+// Browser checks use the same loopback server and isolated session as navigation.smoke.mjs.
+export async function checkBusinessPages({frame,get,wait,input,button,doc,click}) {
+  const visit = async (path, selector, text) => {
+    const previous = doc()
+    frame.src = path
+    await wait(() => previous !== doc() && get(selector)?.innerText.includes(text), path + ' ' + text)
+  }
+  for (const [page,record] of [
+    ['program','主题报告'], ['operations','开幕会场'], ['registration','测试参会者'],
+    ['papers','模拟论文'], ['conference-committee-init','测试委员'], ['conference-users','程序委员会主席'],
+  ]) {
+    await visit('/'+page+'?confId=A&fromTask=42','.business-page',record)
+    if (!get('.head-actions a')?.href.includes('resumeTask=42')) throw Error(page+' task link')
+    if (get('.content').scrollWidth > get('.content').clientWidth+1) throw Error(page+' page overflow')
+    input('.record-filters input','nomatch')
+    await wait(() => get('.record-filters [role=status]')?.innerText.includes('显示 0 /'),page+' filter')
+    await click('重置筛选')
+    await wait(() => get('.business-page')?.innerText.includes(record),page+' reset')
+    if (page === 'program') {
+      input('.record-filters input','P-01 主持人')
+      await wait(() => get('.record-filters [role=status]')?.innerText.includes('1 / 2'),'program multi-keyword')
+      get('.record-filters .el-select__wrapper').click()
+      const option = () => [...doc().querySelectorAll('.el-select-dropdown__item')].find(item => item.innerText === '缺席' && item.offsetWidth)
+      await wait(option,'outcome choices')
+      option().click()
+      await wait(() => get('.record-filters [role=status]')?.innerText.includes('0 / 2'),'combined outcome and keyword')
+      await click('重置筛选')
+      await wait(() => get('.record-filters [role=status]')?.innerText.includes('2 / 2'),'reset combined filters')
+    }
+    if (page === 'operations' && get('.business-page').innerText.includes('其他分类的记录')) throw Error('ledger category')
+    if (page === 'conference-committee-init') {
+      await click('重新发送')
+      await wait(() => doc().body.innerText.includes('核对收件人和岗位'), 'recipient confirmation')
+      await click('返回检查')
+    }
+    if (page === 'conference-users') {
+      get('#tab-participants').click()
+      await wait(() => get('.user-tabs')?.innerText.includes('测试参会者'), 'participant table')
+    }
+  }
+  await visit('/program?confId=B','.business-page','无权查看会议议程')
+  if (get('.el-table') || button('新增场次')) throw Error('restricted agenda')
+  await visit('/papers?confId=B','.business-page','无权执行此操作')
+  if (get('.import-panel') || get('.el-table')) throw Error('restricted paper ledger')
+  await visit('/conference-committee-init?confId=B','.business-page','仅限未归档会议')
+  if (button('保存草稿') || get('.summary-grid')) throw Error('restricted committee')
+  await visit('/registration?confId=ARCHIVE','.business-page','已归档')
+  if (button('登记报名') || button('签到') || button('编辑')) throw Error('registration archive')
+  await visit('/committee-invite?token=expired','.invite-page','邀请已过期')
+  if (button('同意并加入委员会') || get('#meeting-nav')) throw Error('expired invitation')
+  await visit('/committee-invite?token=valid','.invite-page','测试委员')
+  if (!button('同意并加入委员会')) throw Error('valid invitation')
+}
+
+export function businessFixture(path) {
+  const person = {name:'测试参会者',email:'demo@example.invalid',papers:['P-01'],amount:0,currency:'CNY',state:'FREE',role:'AUTHOR'}
+  const role = {roleDefId:1,roleCode:'PROGRAM_CHAIR',roleName:'程序委员会主席',committeeName:'程序委员会',isRequired:1}
+  if (path.endsWith('/program')) return {
+    zone:'Asia/Shanghai', attendance:[],changes:[],slots:['主题报告','圆桌讨论'].map((title,i)=>({
+      title,number:'S'+i,room:'会场'+i,paper:'P-0'+(i+1),chair:'主持人',speaker:'报告人',
+      start:'2027-06-01T09:00:00',end:'2027-06-01T10:00:00',outcome:'PLANNED',
+    })),
+  }
+  if (path.endsWith('/registration')) return {rows:[person],gaps:[],archived:path.includes('/4/')}
+  if (path.endsWith('/operations')) return [
+    {kind:'VENUE',ref:'A01',label:'开幕会场',state:'OPEN'},
+    {kind:'BUDGET',ref:'A02',label:'其他分类的记录',state:'OPEN'},
+  ]
+  if (path.endsWith('/papers')) return [{number:'P-01',title:'模拟论文',authors:[person.email],decision:'ACCEPTED'}]
+  if (path.endsWith('/participant/list')) return {records:[person],total:1,pages:1}
+  if (path.endsWith('/committee/roles')) return [role]
+  if (path.endsWith('/committee/invitations')) return [{...role,invitationId:7,invitationStatus:'SENT',inviteeName:'测试委员',inviteeEmail:person.email}]
+  if (path.endsWith('/committee/setup-summary')) return {missingRequiredRoles:[role],requiredRoleCount:1,totalInvitationCount:1,sentCount:1}
+  if (path.endsWith('/token/expired') || path.endsWith('/token/valid')) return {
+    conferenceName:'模拟邀请',roleName:'测试委员',invitationStatus:'SENT',expired:path.endsWith('/expired'),inviteeEmail:person.email,
+  }
+}

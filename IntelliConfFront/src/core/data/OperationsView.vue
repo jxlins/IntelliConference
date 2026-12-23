@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import BusinessHeader from './BusinessHeader.vue'
+import RecordFilters from './RecordFilters.vue'
+import { matches, useCompactTable } from './listView'
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { conferenceLocation, getConferenceId } from '../../router/navigation'
+import { getConferenceId } from '../../router/navigation'
 import { resolveConference } from '../conference'
 import http from '../workflowHttp'
 
@@ -16,7 +19,8 @@ const categories: Record<string,string> = {
 }
 const states: Record<string,string> = { OPEN:'待处理', CONFIRMED:'已确认', CANCELLED:'已取消' }
 const route = useRoute()
-const router = useRouter()
+const compact = useCompactTable()
+const state = ref('')
 const key = getConferenceId(route.query)
 const kind = ref(Object.keys(categories).includes(String(route.query.kind)) ? String(route.query.kind) : 'BUDGET')
 const allowed = ref<string[]>([])
@@ -29,8 +33,10 @@ const editing = ref<Entry>()
 const busy = ref(false)
 const error = ref('')
 const search = ref('')
-const filtered = computed(() => visible.value.filter(e => [e.ref,e.label,e.contact,e.room].join(' ').toLowerCase().includes(search.value.toLowerCase())))
+const filtered = computed(() => visible.value.filter(e => (!state.value || state.value === e.state)
+  && matches(search.value,e.ref,e.label,e.contact,e.room,e.memo)))
 const totals = computed(() => {
+  if (!owner.value) return []
   const sums = new Map<string,Record<string,number>>()
   for (const e of rows.value) {
     if (e.state !== 'CONFIRMED' || !['BUDGET','EXPENSE','SPONSOR'].includes(e.kind)) continue
@@ -56,7 +62,8 @@ async function refresh() {
     if (!allowed.value.length) throw new Error('无权访问会务台账')
     if (!allowed.value.includes(kind.value)) kind.value = allowed.value[0]!
     endpoint.value = `/api/conferences/${context.id}/operations`
-    rows.value = (await http.get(endpoint.value)).data.data
+    const entries: Entry[] = (await http.get(endpoint.value)).data.data
+    rows.value = entries.filter(row => allowed.value.includes(row.kind))
   } catch(e:any) { error.value = e.response?.data?.message || e.message }
   finally { busy.value = false }
 }
@@ -75,32 +82,35 @@ onMounted(refresh)
 </script>
 
 <template>
-  <main class="records" v-loading="busy">
-    <header><div><small>{{ key }}</small><h1>会务台账</h1></div>
-      <el-button @click="router.push(conferenceLocation('Dashboard',key,{resumeTask:route.query.fromTask}))">返回工作台</el-button>
-    </header>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" />
-    <template v-else>
+  <main class="business-page records" v-loading="busy">
+    <BusinessHeader title="会务台账" hint="按类别核对负责人、办理状态和依据" :busy="busy" :error="error" :archived="archived" @refresh="refresh">
+      <el-button v-if="!archived && !error && allowed.includes(kind)" type="primary" @click="create">新增{{ categories[kind] }}</el-button>
+    </BusinessHeader>
+    <template v-if="!error && allowed.length">
       <section v-for="[currency,sum] in totals" :key="currency">
         <strong>{{ currency }} · 已确认</strong>
         <span v-for="type in ['BUDGET','EXPENSE','SPONSOR']" :key="type">{{ categories[type] }} {{ ((sum[type] || 0)/100).toFixed(2) }}</span>
         <span>剩余预算 {{ (((sum.BUDGET||0)-(sum.EXPENSE||0))/100).toFixed(2) }}</span>
       </section>
-      <el-tabs v-model="kind" @tab-change="search = ''">
+      <el-tabs v-model="kind" @tab-change="search = state = ''">
         <el-tab-pane v-for="k in allowed" :key="k" :label="categories[k]" :name="k" />
       </el-tabs>
-      <header>
-        <el-input v-model="search" clearable placeholder="查找编号、名称或对接人" style="max-width:320px" />
-        <div><el-button @click="refresh">刷新</el-button><el-button v-if="!archived" type="primary" @click="create">新增{{ categories[kind] }}</el-button></div>
-      </header>
-      <el-table :data="filtered" stripe empty-text="暂无记录">
-        <el-table-column label="编号" prop="ref" width="130" />
-        <el-table-column label="名称" prop="label" min-width="160" />
-        <el-table-column label="对接人" prop="contact" min-width="135" />
-        <el-table-column v-if="owner" label="金额" width="140"><template #default="{row}">{{ row.currency }} {{ row.amount }}</template></el-table-column>
-        <el-table-column label="状态" width="100"><template #default="{row}">{{ states[row.state] }}</template></el-table-column>
-        <el-table-column label="依据与备注" prop="memo" min-width="180" show-overflow-tooltip />
-        <el-table-column v-if="!archived" fixed="right" width="80"><template #default="{row}"><el-button link type="primary" @click="editing={...row}">编辑</el-button></template></el-table-column>
+      <RecordFilters v-model="search" v-model:state="state" :options="states"
+        placeholder="编号、名称、对接人、地点或备注" :count="filtered.length" :total="visible.length" />
+      <el-table :data="filtered" stripe :empty-text="visible.length ? '没有匹配的记录，请调整筛选' : '此类别暂无记录'">
+        <el-table-column v-if="compact" label="事项与进度" min-width="140">
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.label }} · {{ states[row.state] }}</strong><span>{{ row.ref }} · {{ row.contact }}</span>
+              <span v-if="row.room">{{ row.room }}</span><span v-if="owner">{{ row.currency }} {{ row.amount }}</span><span>{{ row.memo }}</span></div></template>
+          </el-table-column>
+          <template v-else>
+            <el-table-column label="编号" prop="ref" width="130" />
+          <el-table-column label="名称" prop="label" min-width="160" />
+          <el-table-column label="对接人" prop="contact" min-width="135" />
+          <el-table-column v-if="owner" label="金额" width="140"><template #default="{row}">{{ row.currency }} {{ row.amount }}</template></el-table-column>
+          <el-table-column label="状态" width="100"><template #default="{row}">{{ states[row.state] }}</template></el-table-column>
+          <el-table-column label="依据与备注" prop="memo" min-width="180" show-overflow-tooltip />
+          </template>
+          <el-table-column v-if="!archived" fixed="right" width="80"><template #default="{row}"><el-button link type="primary" @click="editing={...row}">编辑</el-button></template></el-table-column>
       </el-table>
       <p>台账用于核对办理依据。需关联台账的任务至少应有一项确认记录，且同类待处理项全部办结。</p>
     </template>
@@ -122,7 +132,6 @@ onMounted(refresh)
   </main>
 </template>
 <style scoped>
-.records{max-width:1180px;margin:28px auto;padding:0 22px;color:#16354d}
 header,section{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin:16px 0}
 section{padding:20px;background:#153c55;color:white;border-radius:12px}
 h1{font-size:26px;margin:6px 0}

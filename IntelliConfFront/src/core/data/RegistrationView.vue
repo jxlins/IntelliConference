@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import BusinessHeader from './BusinessHeader.vue'
+import RecordFilters from './RecordFilters.vue'
+import { matches, useCompactTable } from './listView'
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { conferenceLocation, getConferenceId } from '../../router/navigation'
+import { getConferenceId } from '../../router/navigation'
 import { resolveConferenceId } from '../conference'
 import http from '../workflowHttp'
 
@@ -13,7 +16,8 @@ interface Registration {
 interface Ledger { rows:Registration[]; gaps:{number:string; title:string; emails:string[]}[]; archived:boolean }
 const states:Record<string,string> = { PENDING:'待缴费', PAID:'已缴费', FREE:'免费注册', WAIVED:'批准减免', REFUNDED:'已退款' }
 const route = useRoute()
-const router = useRouter()
+const compact = useCompactTable()
+const state = ref('')
 const key = getConferenceId(route.query)
 const api = ref('')
 const data = ref<Ledger>()
@@ -24,8 +28,15 @@ const error = ref('')
 const form = ref<Registration>()
 const links = ref('')
 const valid = (r:Registration) => ['FREE','WAIVED','PAID'].includes(r.state)
-const filtered = computed(() => data.value?.rows.filter(r =>
-  [r.email,r.name,...r.papers].join(' ').toLowerCase().includes(search.value.toLowerCase().trim())))
+const gapQuery = ref('')
+const gaps = computed(() => (data.value?.gaps || []).filter(r => matches(gapQuery.value,r.number,r.title,...r.emails)))
+const attendance = ref('')
+const filtered = computed(() => (data.value?.rows || []).filter(r =>
+  (!state.value || r.state === state.value) && (!attendance.value || (attendance.value === 'in' ? !!r.checkedIn : valid(r) && !r.checkedIn))
+  && matches(search.value,r.name,r.email,r.receipt,...r.papers)))
+function checkLabel(row:Registration) {
+  return row.checkedIn ? '已签到' : valid(row) ? '签到' : '报名未生效'
+}
 const totals = computed(() => {
   const sums = new Map<string,number>()
   for (const r of data.value?.rows || []) if (r.state === 'PAID') {
@@ -40,6 +51,7 @@ function edit(row?:Registration) {
 async function load() {
   busy.value = true
   error.value = ''
+  data.value = undefined
   try {
     api.value = `/api/conferences/${await resolveConferenceId(key)}/registration`
     data.value = (await http.get(api.value)).data.data
@@ -62,16 +74,10 @@ onMounted(load)
 </script>
 
 <template>
-  <main class="reg" v-loading="busy">
-    <header>
-      <div><small>{{ key }} · 参会管理</small><h1>注册与签到</h1></div>
-      <div>
-        <el-button @click="router.push(conferenceLocation('Dashboard',key,{resumeTask:route.query.fromTask}))">返回工作台</el-button>
-        <el-button @click="load">刷新</el-button>
-        <el-button v-if="data && !data.archived" type="primary" @click="edit()">登记报名</el-button>
-      </div>
-    </header>
-    <el-alert v-if="error" :title="error" type="error" />
+  <main class="business-page reg" v-loading="busy">
+    <BusinessHeader title="注册与签到" hint="核对报名、缴费和签到情况" :archived="data?.archived" :busy="busy" :error="error" @refresh="load">
+      <el-button v-if="data && !data.archived" type="primary" @click="edit()">登记报名</el-button>
+    </BusinessHeader>
     <template v-if="data">
       <section>
         <span>有效报名 <b>{{ data.rows.filter(valid).length }}</b></span>
@@ -81,23 +87,35 @@ onMounted(load)
       </section>
       <el-tabs v-model="tab">
         <el-tab-pane label="报名与缴费" name="people">
-          <el-input v-model="search" clearable placeholder="按姓名、邮箱或论文编号搜索" style="max-width:380px;margin-bottom:14px" />
-          <el-table :data="filtered" stripe empty-text="尚无匹配的报名记录">
+          <RecordFilters v-model="search" v-model:state="state" :options="states" label="全部缴费状态"
+            placeholder="姓名、邮箱、论文或凭据编号" :count="filtered.length" :total="data.rows.length" @reset="attendance = ''">
+            <el-select v-model="attendance" clearable placeholder="全部签到状态" aria-label="签到状态">
+              <el-option value="in" label="已签到" /><el-option value="waiting" label="有效报名未签到" />
+            </el-select>
+          </RecordFilters>
+          <el-table :data="filtered" stripe :empty-text="data.rows.length ? '没有匹配的报名，请调整筛选' : '尚无报名记录'">
+            <el-table-column v-if="compact" label="报名与签到" min-width="140">
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.name }} · {{ states[row.state] }}</strong><span>{{ row.email }}</span>
+              <span>{{ row.papers.join('、') || '听众' }} · {{ row.currency }} {{ row.amount }}</span><span>{{ row.checkedIn || '未签到' }}</span></div></template>
+          </el-table-column>
+          <template v-else>
             <el-table-column prop="name" label="姓名" width="120" />
-            <el-table-column prop="email" label="邮箱" min-width="190" />
-            <el-table-column label="论文" min-width="100"><template #default="{row}">{{ row.papers.join('、') || '听众' }}</template></el-table-column>
-            <el-table-column label="费用" min-width="165"><template #default="{row}">{{ states[row.state] }} · {{ row.currency }} {{ row.amount }}</template></el-table-column>
-            <el-table-column label="签到时间" prop="checkedIn" min-width="155" />
-            <el-table-column v-if="!data.archived" fixed="right" width="134"><template #default="{row}">
+              <el-table-column prop="email" label="邮箱" min-width="190" />
+              <el-table-column label="论文" min-width="100"><template #default="{row}">{{ row.papers.join('、') || '听众' }}</template></el-table-column>
+              <el-table-column label="费用" min-width="165"><template #default="{row}">{{ states[row.state] }} · {{ row.currency }} {{ row.amount }}</template></el-table-column>
+              <el-table-column label="签到时间" min-width="155"><template #default="{row}">{{ row.checkedIn || '未签到' }}</template></el-table-column>
+          </template>
+          <el-table-column v-if="!data.archived" fixed="right" width="134"><template #default="{row}">
               <el-button link type="primary" @click="edit(row)">编辑</el-button>
-              <el-button link :disabled="!valid(row) || !!row.checkedIn || busy" @click="save(row.email)">签到</el-button>
+              <el-button link :disabled="!valid(row) || !!row.checkedIn || busy" @click="save(row.email)">{{ checkLabel(row) }}</el-button>
             </template></el-table-column>
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="录用稿注册缺口" name="gaps">
           <p>仅核对已导入的录用稿。至少一名署名作者的有效报名关联该稿件后移出名单。</p>
-          <el-table :data="data.gaps" empty-text="未发现缺口，请确认录用名单已导入">
-            <el-table-column prop="number" label="编号" width="120" />
+          <RecordFilters v-model="gapQuery" placeholder="论文编号、标题或作者邮箱" :count="gaps.length" :total="data.gaps.length" />
+          <el-table :data="gaps" :empty-text="data.gaps.length ? '没有匹配的论文' : '未发现缺口，请确认录用名单已导入'">
+            <el-table-column prop="number" label="编号" :width="compact ? 70 : 120" />
             <el-table-column prop="title" label="论文标题" />
             <el-table-column label="可联系作者"><template #default="{row}">{{ row.emails.join('、') || '请核对名册' }}</template></el-table-column>
           </el-table>
@@ -118,7 +136,6 @@ onMounted(load)
   </main>
 </template>
 <style scoped>
-.reg{max-width:1180px;margin:32px auto;padding:0 20px;color:#153853}
 header,section{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;margin-bottom:20px}
 section{padding:22px;background:#143b54;color:white;border-radius:12px}
 b{font-size:22px;margin-left:6px}
