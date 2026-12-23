@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { CopyDocument, Link, Refresh, Tickets } from '@element-plus/icons-vue'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
+import { CopyDocument, Link, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../utils/http'
 import { executionHeaders } from '../tools/execution'
@@ -24,6 +25,7 @@ const router = useRouter()
 const confKey = computed(() => getConferenceId(route.query))
 const conference = ref<ConferenceInfo | null>(null)
 const loading = ref(false)
+const problem = ref('')
 const saving = ref(false)
 const testing = ref(false)
 const downloading = ref(false)
@@ -60,6 +62,7 @@ function applyConfig(value: InvitationConfig) { Object.assign(config, value || {
 
 async function load() {
   if (!confKey.value) return router.replace({ name: 'Portal' })
+  problem.value = ''
   loading.value = true
   try {
     const conferenceResponse = await http.get(`/api/intelli-conf/v1/conference/${confKey.value}`)
@@ -71,7 +74,7 @@ async function load() {
     applyConfig(response.data.data)
     if (!config.generatorConferenceId) config.generatorConferenceId = conference.value!.id
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || error.message || '加载失败')
+    problem.value = error.response?.data?.message || error.message || '读取邀请函配置失败'
   } finally { loading.value = false }
 }
 
@@ -156,13 +159,10 @@ onMounted(load)
 </script>
 
 <template>
-  <main v-loading="loading" class="invitation-page">
-    <header class="page-header">
-      <div class="title-icon"><el-icon><Tickets /></el-icon></div>
-      <div><p>{{ conference?.title || confKey }}</p><h1>官网邀请函获取</h1><span>连接邀请函服务，并生成可直接放到会议官网的远程调用接口。</span></div>
-    </header>
-
-    <section class="content-grid">
+  <main v-loading="loading" class="business-page invitation-page">
+    <BusinessHeader title="官网邀请函服务" hint="核对作者资格、测试 PDF 下载或配置会议官网接口"
+      :error="problem" :hide-refresh="!problem" @refresh="load" />
+    <section v-if="conference && !problem" class="content-grid">
       <div class="main-column">
         <article v-if="conference?.organizer" class="panel">
           <div class="panel-title"><div><h2>服务配置</h2><p>会议ID用于映射独立邀请函服务中的会议数据。</p></div><el-tag :type="config.enabled ? 'success' : 'info'">{{ config.enabled ? '官网已开放' : '官网未开放' }}</el-tag></div>

@@ -5,7 +5,7 @@ import { Switch } from '@element-plus/icons-vue'
 import http from '../utils/http'
 import { conferenceLocation } from '../router/navigation'
 
-defineProps<{ current: string }>()
+const props = defineProps<{ current: string; seal?:boolean }>()
 interface Meeting { shortName: string; title: string; startTime?: string }
 const router = useRouter()
 const open = ref(false)
@@ -46,18 +46,19 @@ function show() {
 }
 
 function switchMeeting() {
-  if (selected.value) router.push(conferenceLocation('Dashboard', selected.value.shortName))
+  if (selected.value) router.push(conferenceLocation(props.seal ? 'ElectronicSeal' : 'Dashboard', selected.value.shortName))
 }
 </script>
 
 <template>
-  <el-button :icon="Switch" class="switch" @click="show">切换会议</el-button>
+  <el-button :icon="Switch" class="switch" @click="show">{{ seal ? '选择会议' : '切换会议' }}</el-button>
   <el-dialog v-model="open" append-to-body width="min(460px, 94vw)"
     :title="selected ? '确认切换会议' : '切换会议'" @close="request++">
     <template v-if="selected">
-      <p>将离开 {{ current }}，进入「{{ selected.title }}」工作台。未保存的内容会丢失。</p>
-      <el-button @click="open = false">留在当前会议</el-button>
-      <el-button type="primary" @click="switchMeeting">确认切换</el-button>
+      <p v-if="seal">打开「{{ selected.title }}」的电子印章工具？</p>
+      <p v-else>将离开 {{ current }}，进入「{{ selected.title }}」工作台。未保存的内容会丢失。</p>
+      <el-button @click="open = false">{{ seal ? '返回' : '留在当前会议' }}</el-button>
+      <el-button type="primary" @click="switchMeeting">{{ seal ? '确认进入' : '确认切换' }}</el-button>
     </template>
     <p v-else-if="loading" role="status">正在加载会议…</p>
     <div v-else-if="error" role="alert">{{ error }} <el-button @click="load(page)">重试</el-button></div>

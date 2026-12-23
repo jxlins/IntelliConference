@@ -151,7 +151,8 @@ router.beforeEach(async (to, _from, next) => {
     next({ name: 'Portal' })
   } else {
     const code = toolCodes.get(String(to.name))
-    if (code) {
+    // The standalone seal route renders only a meeting picker until a conference is chosen.
+    if (code && !(to.name === 'ElectronicSeal' && !getConferenceId(to.query))) {
       try {
         const id = await resolveConferenceId(getConferenceId(to.query))
         const { data } = await http.get(`/api/conferences/${id}/tools`, { params: { taskId: to.query.fromTask } })

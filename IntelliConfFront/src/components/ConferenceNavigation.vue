@@ -113,6 +113,7 @@ const visibleGroups = computed(() => navigationGroups.map(group => ({
     && (item.name !== 'Program' || access.value?.programRead)
     && (item.name !== 'Operations' || access.value?.operations?.length)
     && (item.name !== 'PaperLedger' || access.value?.paperRead)
+    && (!['Proceedings','CertificateDownload','InvitationLetter'].includes(item.name) || confId.value.toUpperCase() === 'IEIR2026')
     && (item.name !== 'Proceedings' || readiness.value.proceedings)
     && (item.name !== 'CertificateDownload' || readiness.value.certificates)),
 })).filter(group => group.items.length))

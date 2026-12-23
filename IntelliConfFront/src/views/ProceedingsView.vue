@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import AuthorService from '../components/AuthorService.vue'
+import { useRoute } from 'vue-router'
+import { getConferenceId } from '../router/navigation'
+
 import { onMounted, onUnmounted } from 'vue'
 
 let robots: HTMLMetaElement | null = null
@@ -9,16 +13,11 @@ onMounted(() => {
   document.head.append(robots)
 })
 onUnmounted(() => robots?.remove())
+
+const key = getConferenceId(useRoute().query)
 </script>
 
 <template>
-  <main class="service-page">
-    <iframe src="/invitation/proceedings.html" title="IEIR 2026 Conference Proceedings" />
-  </main>
+  <AuthorService title="会议论文集" hint="查阅 IEIR 2026 会议论文集。" url="/invitation/proceedings.html"
+    :supported="!key || key.toUpperCase() === 'IEIR2026'" tall />
 </template>
-
-<style scoped>
-.service-page { min-height: 100vh; padding: 20px; background: #f3f6fa; }
-iframe { display: block; width: min(100%, 900px); height: 1050px; margin: auto; border: 0; }
-@media (max-width: 640px) { .service-page { padding: 0; } iframe { height: 1200px; } }
-</style>

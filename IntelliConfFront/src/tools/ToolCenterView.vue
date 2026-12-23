@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { getConferenceId } from '../router/navigation'
 import { resolveConference } from '../core/conference'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
 import ToolHistory from './ToolHistory.vue'
 import ToolList from './ToolList.vue'
 
@@ -11,14 +12,18 @@ const shortName = computed(() => getConferenceId(route.query))
 const conferenceId = ref<string>()
 const owner = ref(false)
 const problem = ref('')
-watch(shortName, async (key, _, onCleanup) => {
+const retry = ref(0)
+const archived = ref(false)
+watch([shortName,retry], async ([key], _, onCleanup) => {
   let stale = false
   onCleanup(() => { stale = true })
+  archived.value = false
   conferenceId.value = undefined
   problem.value = ''
   try {
     const info = await resolveConference(key)
     if (!stale) {
+      archived.value = info.archived
       owner.value = !!info.access?.owner
       conferenceId.value = info.id
     }
@@ -29,23 +34,13 @@ watch(shortName, async (key, _, onCleanup) => {
 </script>
 
 <template>
-  <main class="center">
-    <header>
-      <span>{{ shortName }}</span>
-      <h1>工具中心</h1>
-      <p>在这里单独使用工具。如需关联任务，请从工作台的任务详情进入。</p>
-    </header>
-    <el-alert v-if="problem" type="error" :title="problem" :closable="false" />
-    <ToolList v-else-if="conferenceId" :conference-id="conferenceId" :short-name="shortName" />
-    <el-skeleton v-else animated :rows="5" />
-    <ToolHistory v-if="conferenceId && owner" can-review :conference-id="conferenceId" />
+  <main class="business-page">
+    <BusinessHeader title="工具中心" hint="独立操作不会自动完成任务。需要关联任务时，请从任务详情打开工具。"
+      :error="problem" :busy="!conferenceId && !problem" :archived="archived" @refresh="retry++" />
+    <template v-if="conferenceId">
+      <ToolList v-if="!archived" :conference-id="conferenceId" :short-name="shortName" />
+      <ToolHistory v-if="owner" :can-review="!archived" :conference-id="conferenceId" />
+    </template>
+    <el-skeleton v-else-if="!problem" animated :rows="4" />
   </main>
 </template>
-
-<style scoped>
-.center { max-width: 920px; margin: 36px auto; padding: 0 20px; }
-header { padding: 28px; margin-bottom: 24px; background: #133b54; border-radius: 16px; color: white; }
-span { color: #99dfd9; font-size: 14px; font-weight: 600; }
-h1 { margin: 8px 0; font-size: 28px; }
-p { color: #d5e6ee; margin: 0; line-height: 1.7; }
-</style>

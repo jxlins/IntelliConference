@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import http from '../utils/http'
 import { executionHeaders } from '../tools/execution'
-import { conferenceLocation, getConferenceId } from '../router/navigation'
+import { getConferenceId } from '../router/navigation'
 
 interface Candidate { id: string; authorName: string; email?: string; organization?: string; countryRegion?: string; overallScore: number; reviewStatus: string; sourceUrl?: string; representativePapers?: string }
 interface Job { jobId: string; status: string; totalPapers: number; totalCandidates: number; highConfidenceEmails: number; errorMessage?: string }
 const route = useRoute()
-const router = useRouter()
 const conferenceId = ref('')
 const owner = ref(false)
 const taskOptions = () => ({ headers: executionHeaders(route.query) })
@@ -115,12 +115,8 @@ onBeforeUnmount(() => { disposed = true; clearTimeout(timer) })
 </script>
 
 <template>
-  <main class="discovery-page" v-loading="loading">
-    <header>
-      <el-button @click="router.push(conferenceLocation('Dashboard', getConferenceId(route.query)))">返回会议工作台</el-button>
-      <h1>潜在投稿者发现</h1>
-      <p>{{ title }}</p>
-    </header>
+  <main class="business-page discovery-page" v-loading="loading">
+    <BusinessHeader title="潜在投稿者发现" :hint="title || '检索并核对作者信息'" hide-refresh />
     <el-alert v-if="problem" :title="problem" type="error" :closable="false" />
     <section class="search-panel">
       <h2>按研究主题寻找作者</h2>

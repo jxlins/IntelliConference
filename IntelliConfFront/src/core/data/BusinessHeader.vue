@@ -3,7 +3,7 @@ import { useRoute } from 'vue-router'
 import { ArrowLeft, Refresh } from '@element-plus/icons-vue'
 import { conferenceLocation, getConferenceId } from '../../router/navigation'
 
-defineProps<{ title:string; hint:string; busy?:boolean; error?:string; archived?:boolean }>()
+defineProps<{ title:string; hint:string; busy?:boolean; error?:string; archived?:boolean; hideRefresh?:boolean }>()
 defineEmits<{refresh:[]}>()
 const route = useRoute()
 </script>
@@ -18,7 +18,7 @@ const route = useRoute()
       <router-link :to="conferenceLocation('Dashboard',getConferenceId(route.query),{resumeTask:route.query.fromTask})">
         <el-icon><ArrowLeft /></el-icon>{{ route.query.fromTask ? '返回原任务' : '返回工作台' }}
       </router-link>
-      <el-button :icon="Refresh" :loading="busy" @click="$emit('refresh')">{{ error ? '重新加载' : '刷新' }}</el-button>
+      <el-button v-if="!hideRefresh" :icon="Refresh" :loading="busy" @click="$emit('refresh')">{{ error ? '重新加载' : '刷新' }}</el-button>
       <slot />
     </div>
   </div>

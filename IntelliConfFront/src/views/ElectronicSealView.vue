@@ -1,31 +1,40 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, Download, Picture, UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
+import ConferenceSwitcher from '../components/ConferenceSwitcher.vue'
+import { confirmOperation } from '../tools/confirmOperation'
+import { useRoute } from 'vue-router'
+import { Download, Picture, UploadFilled } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import http from '../utils/http'
 import { executionHeaders } from '../tools/execution'
 import ToolApproval from '../tools/ToolApproval.vue'
 import { resolveConference, resolveConferenceId } from '../core/conference'
-import { conferenceLocation, getConferenceId } from '../router/navigation'
+import { getConferenceId } from '../router/navigation'
 
 type PageMode = 'last' | 'all' | 'number'
 type Position = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left' | 'center' | 'manual'
 
-const router = useRouter()
+const problem = ref('')
+const resultMessage = ref('')
+const positions:Record<Position,string> = { 'bottom-right':'右下角','bottom-left':'左下角','top-right':'右上角','top-left':'左上角',center:'居中',manual:'自定义' }
 const route = useRoute()
 const confId = computed(() => getConferenceId(route.query))
 const approval = ref<InstanceType<typeof ToolApproval>>()
 const assignedConference = ref<string>()
 const ready = ref(false)
 const requesting = computed(() => !!assignedConference.value && !approval.value?.approved)
-onMounted(async () => {
+onMounted(loadContext)
+async function loadContext() {
+  if (!confId.value) return
+  problem.value = ''
   try {
     const info = await resolveConference(confId.value)
+    if (info.archived) throw new Error('会议已归档，无法用印')
     if (!info.access?.owner) assignedConference.value = info.id
     ready.value = true
-  } catch { ElMessage.error('无法读取会议权限') }
-})
+  } catch (e:any) { problem.value = e.message || '无法读取会议权限' }
+}
 const pdfFile = ref<File | null>(null)
 const customSealFile = ref<File | null>(null)
 const previewUrl = ref('')
@@ -161,6 +170,7 @@ function downloadBlob(blob: Blob, fileName: string) {
 }
 
 async function stampPdf() {
+  if (!ready.value || stamping.value) return
   if (!pdfFile.value) {
     ElMessage.warning('请选择 PDF 文件')
     return
@@ -172,24 +182,33 @@ async function stampPdf() {
 
   stamping.value = true
   try {
+    const context = route.fullPath
     const data = new FormData()
     data.append('conferenceId', String(await resolveConferenceId(confId.value)))
+    if (context !== route.fullPath) return
+    if (assignedConference.value && !approval.value) throw new Error('请先核对审批信息')
+    const headers = approval.value?.headers() ?? executionHeaders(route.query)
     data.append('file', pdfFile.value)
     if (customSealFile.value) data.append('sealImage', customSealFile.value)
     appendOptions(data)
-    const confirmed = await ElMessageBox.confirm(
-      `文件：${pdfFile.value.name}，印章：${customSealFile.value?.name || form.name}`,
-      '核对用印材料', { confirmButtonText: requesting.value ? '提交申请' : '确认盖章', cancelButtonText: '返回修改' },
-    ).catch(() => false)
-    if (!confirmed) return
+    const page = form.pageMode === 'all' ? '全部页面' : form.pageMode === 'last' ? '最后一页' : '第 ' + form.pageNumber + ' 页'
+    const position = form.position === 'manual' ? `左下角起算，X ${form.x} / Y ${form.y}` : positions[form.position]
+    const confirmed = await confirmOperation('核对用印材料', requesting.value ? '提交申请' : '确认盖章', [
+      '会议 · ' + confId.value, '文件 · ' + pdfFile.value.name,
+      '印章 · ' + (customSealFile.value?.name || form.name),
+      page + ' · ' + position, `大小 ${form.size} 点 · 不透明度 ${form.opacity}%`,
+      ...(assignedConference.value ? [requesting.value ? '仅申请，不生成文件 · ' + approval.value?.material : '执行一次 · 审批单 #' + approval.value?.approved] : []),
+    ])
+    if (!confirmed || context !== route.fullPath) return
+    resultMessage.value = ''
     const response = await http.post('/api/intelli-conf/v1/electronic-seal/stamp', data, {
-      headers: approval.value?.headers() ?? executionHeaders(route.query),
+      headers,
       responseType: 'blob',
       timeout: 120000,
     })
     if (response.status === 202) {
       await approval.value?.refresh()
-      ElMessage.success('用印申请已提交，尚未生成文件')
+      resultMessage.value = '用印申请已提交。获批后刷新审批并选择对应审批单，再生成文件。'
       return
     }
     const contentType = String(response.headers['content-type'] || '')
@@ -199,7 +218,7 @@ async function stampPdf() {
     const baseName = pdfFile.value.name.replace(/\.pdf$/i, '')
     downloadBlob(response.data, `${baseName}-盖章.pdf`)
     await approval.value?.refresh()
-    ElMessage.success('盖章完成，文件已下载')
+    resultMessage.value = '已生成并开始下载 ' + baseName + '-盖章.pdf'
   } catch (error: any) {
     const message = error.response?.data instanceof Blob
       ? await messageFromBlob(error.response.data, '生成盖章 PDF 失败')
@@ -214,22 +233,15 @@ onBeforeUnmount(revokePreview)
 </script>
 
 <template>
-  <div class="seal-page">
-    <header class="seal-header">
-      <el-button
-        :icon="ArrowLeft"
-        text
-        @click="router.push(confId ? conferenceLocation('Dashboard', confId) : { name: 'Portal' })"
-      >{{ confId ? '返回工作台' : '我的会议' }}</el-button>
-      <div class="header-copy">
-        <p>IntelliConf / 文档工具</p>
-        <h1>电子印章</h1>
-        <span>为 PDF 添加可视化印章图层并下载结果</span>
-      </div>
-      <div class="header-index">01</div>
-    </header>
-
-    <main class="seal-grid">
+  <div v-if="!confId" class="choose-meeting">
+    <h1>电子印章</h1>
+    <p>先选择文件所属会议，再核对用印权限。</p>
+    <ConferenceSwitcher current="" seal />
+    <router-link to="/portal">返回我的会议</router-link>
+  </div>
+  <div v-else class="business-page seal-page">
+    <BusinessHeader title="电子印章" hint="为 PDF 添加可视化印章，确认页码和位置后下载" :error="problem" :hide-refresh="!problem" @refresh="loadContext" />
+    <main v-if="ready" class="seal-grid">
       <section class="form-panel">
         <div class="section-heading">
           <span>01</span>
@@ -305,6 +317,7 @@ onBeforeUnmount(revokePreview)
         </el-form>
 
         <ToolApproval v-if="assignedConference" ref="approval" :conference-id="assignedConference" code="SEAL" />
+        <el-alert v-if="resultMessage" type="success" :title="resultMessage" @close="resultMessage=''" />
         <div class="action-bar">
           <div><strong>输出 PDF</strong><span>文件仅在本次请求中处理，不保存到服务器。</span></div>
           <el-button :icon="Download" type="primary" size="large" :disabled="!canStamp" :loading="stamping" @click="stampPdf">
@@ -397,4 +410,6 @@ onBeforeUnmount(revokePreview)
   .action-bar { align-items:stretch; flex-direction:column; margin:24px -20px -20px; padding:20px; }
   .action-bar .el-button { width:100%; }
 }
+.choose-meeting { max-width:480px; padding:30px; margin:10vh auto; color:#18354a; font-family:system-ui,sans-serif }
+.choose-meeting a { color:#087568; margin-left:16px }
 </style>

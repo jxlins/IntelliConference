@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
-import { ArrowLeft } from '@element-plus/icons-vue'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
 import http from '../utils/http'
-import { conferenceLocation, getConferenceId } from '../router/navigation'
+import { getConferenceId } from '../router/navigation'
 
 interface MailAccountResp {
   id: number
@@ -24,7 +24,8 @@ interface MailAccountResp {
 }
 
 const route = useRoute()
-const router = useRouter()
+const problem = ref('')
+const archived = ref(false)
 
 const confShortName = computed(() => getConferenceId(route.query))
 const conferenceId = ref<number | null>(null)
@@ -114,9 +115,11 @@ async function loadData() {
     return
   }
 
+  problem.value = ''
   loading.value = true
   try {
     const conf = await apiGetConferenceByShortName(confShortName.value)
+    archived.value = conf.currentState === 'ARCHIVED'
     conferenceId.value = conf.id
     conferenceTitle.value = conf.title || conf.shortName || confShortName.value
     const account = await apiGetMailAccount(conf.id)
@@ -133,7 +136,7 @@ async function loadData() {
       form.value.starttlsEnabled = account.starttlsEnabled === true
     }
   } catch (err: any) {
-    ElMessage.error(err.response?.data?.message || '加载会议信息失败')
+    problem.value = err.response?.data?.message || err.message || '加载邮箱配置失败'
   } finally {
     loading.value = false
   }
@@ -259,7 +262,7 @@ async function handleTest() {
         boundAccount.value.lastTestStatus = 'SUCCESS'
         boundAccount.value.lastTestTime = new Date().toISOString()
       }
-      testResult.value = { success: true, message: '连接成功，邮件系统可正常发送' }
+      testResult.value = { success: true, message: '已绑定邮箱连接成功' }
       ElMessage.success('连接成功')
     } else {
       if (boundAccount.value) {
@@ -278,26 +281,16 @@ async function handleTest() {
   }
 }
 
-function handleBack() {
-  router.push(conferenceLocation('Dashboard', confShortName.value))
-}
-
 onMounted(() => {
   loadData()
 })
 </script>
 
 <template>
-  <div class="mail-account-page" v-loading="loading">
-    <div class="top-bar">
-      <el-button :icon="ArrowLeft" text @click="handleBack">返回控制台</el-button>
-      <div class="title-wrap">
-        <h2>会议邮箱绑定</h2>
-        <p>{{ conferenceTitle }}</p>
-      </div>
-    </div>
-
-    <el-row :gutter="20">
+  <div class="business-page mail-account-page" v-loading="loading">
+    <BusinessHeader title="会议邮箱设置" :hint="conferenceTitle || '配置发件邮箱并验证连接'"
+      :error="problem" :archived="archived" :hide-refresh="!problem" @refresh="loadData" />
+    <el-row v-if="!problem && conferenceId" :gutter="20">
       <el-col :xs="24" :lg="14">
         <div class="panel">
           <h3>绑定会议邮箱</h3>
@@ -314,7 +307,7 @@ onMounted(() => {
           <el-alert v-else-if="form.providerType === 'NETEASE_163'" class="mb" type="warning" :closable="false" title="网易163：请先在网页版设置中开启SMTP并生成客户端授权码；验证失败时不会覆盖原有绑定。" />
           <el-alert v-else-if="form.providerType === 'GMAIL'" class="mb" type="warning" :closable="false" title="Gmail：需先开启两步验证，再生成16位应用专用密码（App Password），去除分组空格后填写。" />
           <el-alert v-else-if="form.providerType === 'OUTLOOK'" class="mb" type="warning" :closable="false" title="Outlook/365：确认管理员已开启SMTP AUTH；开启了两步验证则需使用应用专用密码。" />
-          <el-form ref="formRef" :model="form" :rules="rules" label-width="110px">
+          <el-form :disabled="archived || testing || saving" ref="formRef" :model="form" :rules="rules" label-position="top">
             <el-form-item label="邮箱类型" prop="providerType">
               <el-select v-model="form.providerType" placeholder="请选择邮箱类型" class="w-full" @change="applyProviderPreset">
                 <el-option
@@ -360,7 +353,7 @@ onMounted(() => {
               </el-form-item>
               <el-form-item>
                 <el-button type="primary" :loading="saving" @click="handleBind">保存并验证</el-button>
-                <el-button :loading="testing" @click="handleTest">测试连接</el-button>
+                <el-button :loading="testing" :disabled="!boundAccount" @click="handleTest">测试已绑定邮箱</el-button>
               </el-form-item>
             </template>
           </el-form>
@@ -493,4 +486,5 @@ onMounted(() => {
 .w-full {
   width: 100%;
 }
+@media(max-width:700px){.panel{padding:12px}.actions{flex-wrap:wrap}}
 </style>

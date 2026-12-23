@@ -1,11 +1,12 @@
-<template>
-  <main class="service-page">
-    <iframe src="/invitation/certificate.html" title="IEIR 2026 Certificate Download" />
-  </main>
-</template>
+<script setup lang="ts">
+import AuthorService from '../components/AuthorService.vue'
+import { useRoute } from 'vue-router'
+import { getConferenceId } from '../router/navigation'
 
-<style scoped>
-.service-page { min-height: 100vh; padding: 20px; background: #f3f6fa; }
-iframe { display: block; width: min(100%, 800px); height: 780px; margin: auto; border: 0; }
-@media (max-width: 640px) { .service-page { padding: 0; } iframe { height: 900px; } }
-</style>
+const key = getConferenceId(useRoute().query)
+</script>
+
+<template>
+  <AuthorService title="参会证明" hint="核对会议信息后，在下方获取参会证明。" url="/invitation/certificate.html"
+    :supported="!key || key.toUpperCase() === 'IEIR2026'" />
+</template>

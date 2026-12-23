@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowLeft, CircleCheck, Clock, EditPen, Message, Promotion, Refresh } from '@element-plus/icons-vue'
+import BusinessHeader from '../core/data/BusinessHeader.vue'
+import RecordFilters from '../core/data/RecordFilters.vue'
+import { matches, useCompactTable } from '../core/data/listView'
+import { confirmOperation } from '../tools/confirmOperation'
+import { CircleCheck, Clock, EditPen, Message, Promotion } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import http from '../core/workflowHttp'
 import { conferenceLocation, getConferenceId } from '../router/navigation'
@@ -76,10 +80,14 @@ const mailForm = ref({ subject: '', contentBody: '', sendTime: '', targetRole: '
 /** 审核时勾选的收件人邮箱集合；打开抽屉时默认全选（或回填已保存的选择） */
 const selectedEmails = ref<Set<string>>(new Set())
 
-const filteredTasks = computed(() => {
-  if (activeFilter.value === 'ALL') return tasks.value
-  return tasks.value.filter(item => getTaskState(item).key === activeFilter.value)
-})
+const compact = useCompactTable()
+const query = ref('')
+const problem = ref('')
+const archived = ref(false)
+const filteredTasks = computed(() => tasks.value.filter(item =>
+  (activeFilter.value === 'ALL' || getTaskState(item).key === activeFilter.value)
+  && matches(query.value,item.taskName,item.milestoneName,item.emailContent?.subject,
+    roleLabel(item.emailContent?.targetRole || inferTargetRole(item)),getTaskState(item).label)))
 
 const summary = computed(() => {
   const result = { WAITING_REVIEW: 0, QUEUED: 0, SENT: 0, FAILED: 0, PLANNED: 0, REJECTED: 0 }
@@ -92,6 +100,12 @@ const summary = computed(() => {
 
 function isSuccess(resp: any) {
   return resp?.success || resp?.code === '0'
+}
+
+function deliveryResult(task:MailTask) {
+  if (!task.batchStat || !['SENT','FAILED','PARTIAL','SENDING'].includes(task.mailPlanStatus || '')) return '—'
+  const { successCount, totalCount, failCount } = task.batchStat
+  return `成功 ${successCount || 0} / ${totalCount || 0}` + (failCount ? ` · 失败 ${failCount}` : '')
 }
 
 function formatDateTime(value?: string) {
@@ -125,7 +139,7 @@ function getTaskState(task: MailTask) {
   if (task.mailPlanStatus === 'FAILED') return { key: 'FAILED', label: '发送异常', type: 'danger' as const }
   if (task.mailPlanStatus === 'REJECTED') return { key: 'REJECTED', label: '已拒绝', type: 'info' as const }
   if (['APPROVED', 'SENDING'].includes(task.mailPlanStatus || '')) return { key: 'QUEUED', label: task.mailPlanStatus === 'SENDING' ? '发送中' : '已审核待发送', type: 'warning' as const }
-  if (task.mailPlanStatus === 'PENDING_REVIEW') return { key: 'WAITING_REVIEW', label: '待负责人审核', type: 'primary' as const }
+  if (task.mailPlanStatus === 'PENDING_REVIEW') return { key: 'WAITING_REVIEW', label: '待创建者审核', type: 'primary' as const }
   if (task.id < 0) return { key: 'PLANNED', label: '计划中', type: 'info' as const }
   if (task.executionStatus === 2 || task.emailContent?.contentStatus === 2) {
     return { key: 'SENT', label: '已发送', type: 'success' as const }
@@ -186,6 +200,7 @@ function buildSuggestedMail(task: MailTask) {
 
 async function loadTasks(showSuccess = false) {
   if (!conferenceId.value) return
+  problem.value = ''
   refreshing.value = true
   try {
     const planResp = await http.get(`/api/conferences/${conferenceId.value}/task-mail-plans`)
@@ -245,7 +260,8 @@ async function loadTasks(showSuccess = false) {
     tasks.value = mailTasks.sort((a, b) => new Date(a.milestoneDate || 0).getTime() - new Date(b.milestoneDate || 0).getTime())
     if (showSuccess) ElMessage.success('邮件流程状态已更新')
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || '加载邮件流程失败')
+    tasks.value = []
+    problem.value = error.response?.data?.message || error.message || '加载邮件流程失败'
   } finally {
     refreshing.value = false
   }
@@ -270,13 +286,15 @@ async function loadPage() {
     const conferenceResp = await http.get(`/api/intelli-conf/v1/conference/${confKey.value}`)
     if (!isSuccess(conferenceResp.data)) throw new Error(conferenceResp.data?.message || '会议信息加载失败')
     const conference = conferenceResp.data.data || {}
-    owner.value = !!conference.organizer
+    archived.value = conference.currentState === 'ARCHIVED'
+    owner.value = !!conference.organizer && !archived.value
     conferenceId.value = conference.id
     conferenceTitle.value = conference.title || conference.shortName
     conferenceShortName.value = conference.shortName || confKey.value
     await loadTasks()
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || error.message || '加载邮件自动化中心失败')
+    tasks.value = []
+    problem.value = error.response?.data?.message || error.message || '加载邮件计划失败'
   } finally {
     loading.value = false
   }
@@ -369,6 +387,7 @@ async function revisitPlan(action: 'retry' | 'regenerate') {
 }
 
 async function approveMail() {
+  if (!owner.value || approving.value || rejecting.value || regenerating.value) return
   if (!activeTask.value || !mailForm.value.subject.trim() || !mailForm.value.contentBody.trim()) {
     ElMessage.warning('请完整填写邮件主题和正文')
     return
@@ -378,15 +397,13 @@ async function approveMail() {
     ElMessage.warning('请至少勾选一名收件人')
     return
   }
-  try {
-    await ElMessageBox.confirm(
-      `邮件将发送给“${roleLabel(mailForm.value.targetRole)}”中勾选的 ${checked.length || (activeTask.value.recipients?.length || 0)} 名收件人，确认审核通过并加入发送队列吗？`,
-      '审核并发送',
-      { type: 'warning', confirmButtonText: '审核通过', cancelButtonText: '继续编辑' },
-    )
-  } catch {
-    return
-  }
+  const context = route.fullPath
+  const confirmed = await confirmOperation('核对发送计划','审核通过并加入队列',[
+    '会议 · ' + conferenceTitle.value, '主题 · ' + mailForm.value.subject.trim(),
+    '计划时间 · ' + (mailForm.value.sendTime.replace('T',' ') || '按原计划'),
+    roleLabel(mailForm.value.targetRole) + ' · 已选 ' + checked.length + ' 人', ...checked,
+  ])
+  if (!confirmed || context !== route.fullPath) return
   approving.value = true
   try {
     if (activeTask.value.planId) {
@@ -487,10 +504,6 @@ async function regenerateMail() {
   }
 }
 
-function goBack() {
-  router.push(conferenceLocation('Dashboard', confKey.value))
-}
-
 function goCompose() {
   router.push(conferenceLocation('MailCompose', confKey.value))
 }
@@ -503,35 +516,13 @@ onMounted(loadPage)
 </script>
 
 <template>
-  <div class="mail-workflow-page" v-loading="loading">
-    <header class="page-header">
-      <div class="header-title">
-        <el-button :icon="ArrowLeft" text @click="goBack">返回会议工作台</el-button>
-        <div>
-          <p>MAIL AUTOMATION</p>
-          <h1>邮件自动化中心</h1>
-          <span>{{ conferenceTitle }} · 节点触发、内容审核、发送结果全程可追踪</span>
-        </div>
-      </div>
-      <div class="header-actions">
-        <el-button @click="goAccount">会议邮箱设置</el-button>
-        <el-button @click="goCompose">临时邮件</el-button>
-        <el-button :icon="Refresh" :loading="refreshing" type="primary" @click="loadTasks(true)">刷新状态</el-button>
-      </div>
-    </header>
-
-    <main class="page-main">
-      <section class="explain-bar">
-        <div class="explain-icon"><el-icon><Promotion /></el-icon></div>
-        <div>
-          <strong>邮件闭环已启用</strong>
-          <p>流程节点到达后系统生成邮件草稿；组织者审核通过后，系统按计划时间使用会议官方邮箱发送。</p>
-        </div>
-        <div class="flow-mini">
-          <span>节点触发</span><i>→</i><span>自动起草</span><i>→</i><span>人工审核</span><i>→</i><span>自动发送</span>
-        </div>
-      </section>
-
+  <div class="business-page mail-workflow-page" v-loading="loading">
+    <BusinessHeader title="邮件中心" :busy="refreshing || loading" :error="problem" :archived="archived"
+      hint="按流程生成草稿，创建者审核后按计划发送。点击邮件查看内容和发送结果。" @refresh="loadPage">
+      <el-button @click="goAccount">会议邮箱设置</el-button>
+      <el-button v-if="owner" type="primary" @click="goCompose">写邮件</el-button>
+    </BusinessHeader>
+    <main v-if="!problem" class="page-main">
       <section class="summary-grid">
         <button type="button" :class="{ active: activeFilter === 'WAITING_REVIEW' }" @click="activeFilter = 'WAITING_REVIEW'">
           <el-icon><EditPen /></el-icon><div><strong>{{ summary.WAITING_REVIEW }}</strong><span>待审核</span></div>
@@ -558,11 +549,21 @@ onMounted(loadPage)
           <div><p>邮件任务</p><h2>{{ activeFilter === 'ALL' ? '全流程邮件计划' : '已筛选的邮件任务' }}</h2></div>
           <el-button v-if="activeFilter !== 'ALL'" text type="primary" @click="activeFilter = 'ALL'">查看全部</el-button>
         </div>
-        <el-table :data="filteredTasks" row-key="id" class="mail-table" @row-click="openTask">
+        <RecordFilters v-model="query" :count="filteredTasks.length" :total="tasks.length"
+          placeholder="任务、流程节点、主题或收件人角色" @reset="activeFilter='ALL'" />
+        <el-table :empty-text="tasks.length ? '没有匹配的邮件，请调整筛选' : '暂无邮件计划'" :data="filteredTasks" row-key="id" class="mail-table" @row-click="openTask">
+          <el-table-column v-if="compact" label="邮件计划">
+            <template #default="{row}"><div class="compact-row">
+              <strong>{{ row.taskName }}</strong><span>{{ row.milestoneName }} · {{ roleLabel(row.emailContent?.targetRole || inferTargetRole(row)) }}</span>
+              <span>{{ formatDateTime(row.emailContent?.sendTime || row.milestoneDate) }}</span>
+              <span v-if="deliveryResult(row) !== '—'">{{ deliveryResult(row) }}</span>
+            </div></template>
+          </el-table-column>
+          <template v-else>
           <el-table-column label="流程节点" min-width="170">
             <template #default="scope"><strong>{{ scope.row.milestoneName }}</strong></template>
           </el-table-column>
-          <el-table-column prop="taskName" label="邮件事务" min-width="230" />
+          <el-table-column prop="taskName" label="邮件任务" min-width="230" />
           <el-table-column label="计划时间" min-width="170">
             <template #default="scope">{{ formatDateTime(scope.row.emailContent?.sendTime || scope.row.milestoneDate) }}</template>
           </el-table-column>
@@ -571,19 +572,18 @@ onMounted(loadPage)
           </el-table-column>
           <el-table-column label="发送结果" min-width="150">
             <template #default="scope">
-              <span v-if="scope.row.batchStat">{{ scope.row.batchStat.successCount || 0 }}/{{ scope.row.batchStat.totalCount || 0 }} 成功</span>
-              <span v-else class="muted">—</span>
+              {{ deliveryResult(scope.row) }}
             </template>
           </el-table-column>
+          </template>
           <el-table-column label="状态" width="120" fixed="right">
             <template #default="scope"><el-tag :type="getTaskState(scope.row).type" effect="light" round>{{ getTaskState(scope.row).label }}</el-tag></template>
           </el-table-column>
         </el-table>
-        <el-empty v-if="!refreshing && filteredTasks.length === 0" description="当前暂无邮件任务；任务会随流程阶段自动生成" />
       </section>
     </main>
 
-    <el-drawer v-model="drawerVisible" size="600px" :title="activeTask?.taskName || '邮件审核'">
+    <el-drawer v-model="drawerVisible" size="min(600px,100vw)" :title="activeTask?.taskName || '邮件审核'">
       <div v-loading="detailLoading" class="review-drawer">
         <template v-if="activeTask">
           <div class="review-context">
@@ -626,7 +626,7 @@ onMounted(loadPage)
           </el-form>
           <div class="drawer-actions">
             <el-button @click="drawerVisible = false">稍后处理</el-button>
-            <span v-if="!owner">邮件计划由会议创建者审批和重试。</span>
+            <span v-if="!owner && !archived">邮件计划由会议创建者审批和重试。</span>
             <template v-if="owner">
             <el-button v-if="['PARTIAL', 'FAILED'].includes(activeTask.mailPlanStatus || '')" :loading="approving" @click="revisitPlan('retry')">重试未成功地址</el-button>
             <el-button v-if="activeTask.mailPlanStatus === 'REJECTED'" :loading="approving" @click="revisitPlan('regenerate')">重新生成草稿</el-button>
@@ -685,4 +685,14 @@ onMounted(loadPage)
 .recipient-email { font-size: 12px; color: #7a8496; }
 .drawer-actions { display: flex; justify-content: flex-end; gap: 10px; padding-top: 15px; border-top: 1px solid #edf0f4; }
 @media (max-width: 900px) { .page-header { align-items: flex-start; flex-direction: column; padding: 20px; } .header-title { flex-direction: column; gap: 8px; } .page-main { padding: 18px; } .flow-mini { display: none; } .summary-grid { grid-template-columns: 1fr 1fr; } }
+.page-main { padding:0 }
+.summary-grid { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.summary-grid button.active { background:#e6f6f2; border-color:#087568 }
+.drawer-actions,.panel-head { flex-wrap:wrap }
+@media(max-width:650px){
+  .summary-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .summary-grid button { padding:10px; gap:8px }
+  .workflow-panel { padding:10px }
+  .drawer-actions .el-button { margin:0; white-space:normal; min-height:44px }
+}
 </style>
