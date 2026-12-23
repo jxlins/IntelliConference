@@ -157,11 +157,35 @@ async function exercise() {
   const fits = () => get('.content').scrollWidth <= get('.content').clientWidth
   if (!fits() || get('.personal').innerText.includes('检查分会场') || !get('.personal').innerText.includes('请补充报告题目'))
     throw Error('personal scope or layout')
+  await click('修改提交')
+  await click('重新加载详情')
+  await wait(() => button('重新提交审核') && get('#task-submission textarea'), 'resubmit')
+  if (!button('重新提交审核').disabled || !get('.task-summary').innerText.includes('填写提交说明')) throw Error('missing description')
+  input('#task-submission textarea','已补充报告题目')
+  await wait(() => !button('重新提交审核')?.disabled && button('拆分子任务'), 'submission ready')
+  get('.task-footer .drawer-actions button').click()
+  await click('继续编辑')
+  await wait(() => !button('放弃填写') && get('#task-submission textarea')?.value === '已补充报告题目', 'keep input')
+  await click('拆分子任务')
+  await wait(() => button('确认拆分子任务')?.disabled, 'empty subtask')
+  await click('返回')
+  await click('重新提交审核')
+  await wait(() => !get('.task-drawer') && get('.el-message--success'), 'resubmitted')
   get('.choices .waiting').click()
   await wait(() => get('.personal article h3')?.innerText === '接收出版材料', 'dependency filter')
   if (get('.personal .first') || !button('查看详情')) throw Error('blocked task recommended')
   get('.choices .review').click()
   await wait(() => button('去审核'), 'review action')
+  await click('去审核')
+  await wait(() => get('#task-decision textarea') && button('审核通过'), 'reviewer')
+  if (!button('审核通过').disabled || !get('#task-submission').textContent.includes('第 2 版')
+      || get('.task-drawer').scrollWidth > get('.task-drawer').clientWidth) throw Error('version or layout')
+  input('#task-decision textarea','请确认嘉宾姓名')
+  await click('退回修改')
+  await wait(() => doc().body.innerText.includes('模拟审核失败'), 'review failure')
+  if (get('#task-decision textarea')?.value !== '请确认嘉宾姓名' || button('拆分子任务')) throw Error('review edit state')
+  await click('退回修改')
+  await wait(() => !get('.task-drawer') && doc().body.innerText.includes('已退回负责人'), 'review returned')
   get('.work-views .el-radio-button:last-child').click()
   await wait(() => get('.overview')?.innerText.includes('1 / 5'), 'progress excludes cancelled')
   if (!fits() || !get('.attention')?.innerText.includes('2 项逾期')) throw Error('overview risk or width')
@@ -176,6 +200,9 @@ async function exercise() {
   frame.src = '/dashboard?confId=ARCHIVE'
   await wait(() => get('.overview')?.innerText.includes('已归档'), 'archive')
   if (get('.personal') || button('办会方案') || button('指派') || get('.attention')) throw Error('archive controls')
+  await click('查看详情')
+  await wait(() => get('.task-summary')?.textContent.includes('已归档'), 'archive detail')
+  if (button('提交审核') || button('上传文件') || button('审核通过') || get('#task-submission textarea')) throw Error('archive writes')
   frame.src = '/dashboard?confId=B'
   await wait(() => get('.personal .el-empty'), 'clear previous meeting')
   if (doc().body.innerText.includes('审核嘉宾名单')) throw Error('previous meeting tasks leaked')
@@ -186,6 +213,8 @@ let failList = true
 let failPortal = true
 let failLogin = true
 let failTasks = true
+let mismatch = true
+let failReview = true
 let pending
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
@@ -205,6 +234,36 @@ const server = createServer((req, res) => {
   }
   if (path.startsWith('/api/') || path.startsWith('/invitation/')) {
     res.setHeader('Content-Type', 'application/json')
+    const detail = path.match(/^\/api\/conferences\/(\d+)\/tasks\/(\d+)$/)
+    if (detail) {
+      const id = Number(detail[2])
+      const conferenceId = mismatch ? '999' : detail[1]
+      mismatch = false
+      return res.end(JSON.stringify({code:'0',data:{...tasks[id-1],conferenceId,
+        taskCode:'CHECK',completionType:'MANUAL_CONFIRM',requiresSubmission:true,
+        canReview:id===2,reviewVersion:2,completionDesc:id===2?'已核实名单':'',
+      }}))
+    }
+    if (path.endsWith('/handoff')) return res.end(JSON.stringify({code:'0',data:{
+      designated:7,candidates:[{id:7,name:'审核员'}],history:[],incoming:[],receipts:[],
+    }}))
+    if (path.endsWith('/review') || path.endsWith('/complete')) {
+      if (path.endsWith('/review') && failReview) {
+        failReview = false
+        return res.end(JSON.stringify({code:'1',message:'模拟审核失败'}))
+      }
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', chunk => { body += chunk })
+      req.on('end', () => {
+        const data = JSON.parse(body)
+        const valid = path.endsWith('/review')
+          ? data.revision===2 && data.approve===false && data.comment==='请确认嘉宾姓名'
+          : data.completionDesc==='已补充报告题目'
+        res.end(JSON.stringify({code:valid?'0':'1',data:{taskStatus:'PENDING_REVIEW'}}))
+      })
+      return
+    }
     if (path.endsWith('/conference/ARCHIVE')) return res.end(JSON.stringify({code:'0',data:{
       ...conferences[0],currentState:'ARCHIVED',shortName:'ARCHIVE',id:'4',
     }}))
@@ -214,7 +273,10 @@ const server = createServer((req, res) => {
       failTasks = false
       return res.end(JSON.stringify(response))
     }
-    if (path.endsWith('/subtasks')) return res.end(JSON.stringify({code:'0',data:{items:[],transfers:[],people:[]}}))
+    if (path.endsWith('/subtasks')) return res.end(JSON.stringify({code:'0',data:{
+      editable:url.searchParams.has('taskId') && path.startsWith('/api/conferences/1/'),
+      items:[],transfers:[],people:[],
+    }}))
     if (path.endsWith('/A/stages')) return res.end(JSON.stringify({code:'0',data:[
       {id:1,stageCode:'PREP',stageOrder:1,stageName:'会务准备',stageStatus:'IN_PROGRESS'},
     ]}))
@@ -275,6 +337,8 @@ try {
     failPortal = true
     failLogin = true
     failTasks = true
+    mismatch = true
+    failReview = true
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [

@@ -12,6 +12,7 @@ import ShiftRoster from '../core/data/ShiftRoster.vue'
 import TaskInbox from '../core/workflow/TaskInbox.vue'
 import ReviewPanel from '../core/workflow/ReviewPanel.vue'
 import CollaborationPanel from '../core/workflow/CollaborationPanel.vue'
+import { taskRequirements, isMaterialLink } from '../core/workflow/taskRequirements'
 import PersonalWork from '../core/workflow/PersonalWork.vue'
 import { timestamp, type PersonalTask } from '../core/workflow/personalWork'
 
@@ -359,10 +360,10 @@ function formatDateTime(value?: string) {
 }
 
 function getAttachmentProcessLabel(status?: string) {
-  if (status === 'SUCCESS') return 'Success'
-  if (status === 'PARTIAL_SUCCESS') return 'Partial Success'
-  if (status === 'FAILED') return 'Failed'
-  if (status === 'UNPROCESSED') return 'Unprocessed'
+  if (status === 'SUCCESS') return '处理成功'
+  if (status === 'PARTIAL_SUCCESS') return '部分成功'
+  if (status === 'FAILED') return '处理失败'
+  if (status === 'UNPROCESSED') return '待处理'
   return status || 'Unknown'
 }
 
@@ -488,9 +489,16 @@ async function remindLead() {
   } catch (e:any) { ElMessage.error(e.response?.data?.message || '催办失败，请刷新后重试') }
   finally { reminding.value = false }
 }
-const openSubtasks = ref(0)
+const openSubtasks = ref<number>()
+const detailError = ref('')
+const requestedTask = ref<TaskInfo>()
+let detailRequest = 0
 async function openTaskDetail(task: TaskInfo) {
-  openSubtasks.value = 0
+  if (saving.value) return
+  const request = ++detailRequest
+  requestedTask.value = task
+  detailError.value = ''
+  openSubtasks.value = undefined
   if (!conferenceInfo.value?.id) return
   reviewComment.value = ''
   activeTask.value = null
@@ -505,7 +513,11 @@ async function openTaskDetail(task: TaskInfo) {
   canManageAssignments.value = false
   try {
     const detailResp = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${task.taskId}`)
-    activeTask.value = detailResp.data.data || task
+    if (request !== detailRequest) return
+    const detail = detailResp.data.data
+    if (!detail || String(detail.taskId) !== String(task.taskId) || String(detail.conferenceId) !== String(conferenceInfo.value.id))
+      throw new Error('任务信息与当前会议不匹配，请刷新后重试')
+    activeTask.value = detail
     completionDesc.value = activeTask.value?.completionDesc || ''
     completionUrl.value = activeTask.value?.completionUrl || ''
     selectedAssigneeUserId.value = activeTask.value?.principalUserId || null
@@ -515,33 +527,45 @@ async function openTaskDetail(task: TaskInfo) {
       loadAssigneeCandidates(),
     ])
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to load task detail')
+    if (request === detailRequest) {
+      activeTask.value = null
+      detailError.value = error.response?.data?.message || error.message || '任务加载失败，请重试'
+    }
   } finally {
-    taskDetailLoading.value = false
+    if (request === detailRequest) taskDetailLoading.value = false
   }
 }
 
 async function loadTaskAttachments() {
   if (!canExecute.value && !activeTask.value?.canReview) return
+  if (!['SYSTEM_CHECK','FILE_UPLOAD'].includes(activeTask.value?.completionType || '')) return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
+  const request = detailRequest
   const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/attachments`)
+  if (request !== detailRequest) return
   taskAttachments.value = response.data.data || []
 }
 
 async function loadTaskSystemCheck() {
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId || activeTask.value.completionType !== 'SYSTEM_CHECK') return
+  const request = detailRequest
   const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/system-check`)
+  if (request !== detailRequest) return
   taskSystemCheck.value = response.data.data || null
 }
 
 async function loadAssigneeCandidates() {
+  const request = detailRequest
+  if (archived.value) return
   if ((!canAssignFromList.value && !canExecute.value) || !activeTask.value || !isOpen(activeTask.value) || activeTask.value.taskStatus === 'PENDING_REVIEW') return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
   try {
     const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/assignee-candidates`)
+    if (request !== detailRequest) return
     assigneeCandidates.value = response.data.data || []
     canManageAssignments.value = true
   } catch {
+    if (request !== detailRequest) return
     assigneeCandidates.value = []
     canManageAssignments.value = false
   }
@@ -549,6 +573,7 @@ async function loadAssigneeCandidates() {
 
 async function uploadTaskAttachment(options: UploadRequestOptions) {
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
+  if (!canEdit.value || saving.value) return
   attachmentLoading.value = true
   try {
     const formData = new FormData()
@@ -559,7 +584,7 @@ async function uploadTaskAttachment(options: UploadRequestOptions) {
     ElMessage.success('材料已上传')
     await Promise.all([loadTaskAttachments(), loadTaskSystemCheck()])
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to upload attachment')
+    ElMessage.error(error.response?.data?.message || '上传失败，请检查文件及权限')
   } finally {
     attachmentLoading.value = false
   }
@@ -584,17 +609,23 @@ async function downloadEvidence(file: TaskAttachment) {
 }
 
 async function deleteTaskAttachment(attachmentId: number) {
+  if (!canSubmit.value || saving.value) return
+  const file = taskAttachments.value.find(item => item.attachmentId === attachmentId)
+  if (!file || !await ElMessageBox.confirm('删除「' + file.fileName + '」后需重新上传才能恢复。','删除任务材料',
+    {confirmButtonText:'确认删除',cancelButtonText:'保留',type:'warning'}).catch(() => false)) return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
+  attachmentLoading.value = true
   try {
     await http.delete(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/attachments/${attachmentId}`)
-    ElMessage.success('Attachment removed')
+    ElMessage.success('材料已删除')
     await Promise.all([loadTaskAttachments(), loadTaskSystemCheck()])
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to remove attachment')
-  }
+    ElMessage.error(error.response?.data?.message || error.message || '删除材料失败')
+  } finally { attachmentLoading.value = false }
 }
 
 async function completeCurrentTask() {
+  if (!canCompleteTask.value) return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId) return
   completingTask.value = true
   try {
@@ -641,16 +672,19 @@ async function completeCurrentTask() {
     await refreshWorkflow()
     taskDrawerVisible.value = false
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to complete task')
+    ElMessage.error(error.response?.data?.message || '提交失败，请核对任务状态')
   } finally {
     completingTask.value = false
   }
 }
 
 async function assignCurrentTask() {
+  if (!canEdit.value || saving.value || !canManageAssignments.value) return
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId || !selectedAssigneeUserId.value) return
   if (activeTask.value.principalUserId) {
-    const confirmed = await ElMessageBox.confirm('转交后，新负责人将接管现有子任务和材料。原负责人未使用的发信与用印批准将失效。','转交主任务',
+    const newLead = assigneeCandidates.value.find(item => item.userId === selectedAssigneeUserId.value)
+    if (!newLead) return
+    const confirmed = await ElMessageBox.confirm(`将「${activeTask.value.taskName}」从 ${activeTask.value.principalName || '现负责人'} 转交给 ${newLead.memberName}。新负责人将接管现有子任务和材料，原负责人未使用的发信与用印批准将失效。`,'转交主任务',
       { confirmButtonText:'确认转交', cancelButtonText:'取消' }).then(() => true, () => false)
     if (!confirmed) return
   }
@@ -660,7 +694,7 @@ async function assignCurrentTask() {
       assigneeUserId: selectedAssigneeUserId.value,
     })
     if (!isSuccess(response.data)) {
-      ElMessage.error(response.data?.message || 'Failed to assign task')
+      ElMessage.error(response.data?.message || '指派失败，请核对成员权限')
       return
     }
     const assignee = assigneeCandidates.value.find(item => item.userId === selectedAssigneeUserId.value)
@@ -678,7 +712,7 @@ async function assignCurrentTask() {
     taskDrawerVisible.value = false
     await loadGeneratedTasks()
   } catch (error: any) {
-    ElMessage.error(error.response?.data?.message || 'Failed to assign task')
+    ElMessage.error(error.response?.data?.message || '指派失败，请核对成员权限')
   } finally {
     assigningTask.value = false
   }
@@ -721,12 +755,23 @@ async function waiveTask() {
 async function reloadReview() {
   const task = activeTask.value
   if (!task) return
-  await loadGeneratedTasks()
-  if (taskDrawerVisible.value && activeTask.value?.taskId === task.taskId) await openTaskDetail(task)
+  const previous = completionDesc.value
+  const link = completionUrl.value
+  await refreshWorkflow()
+  const comment = reviewComment.value
+  if (taskDrawerVisible.value && activeTask.value?.taskId === task.taskId) {
+    await openTaskDetail(task)
+    if (activeTask.value?.taskId === task.taskId && canSubmit.value) {
+      completionDesc.value = previous
+      completionUrl.value = link
+    }
+    if (activeTask.value?.taskId === task.taskId && activeTask.value.reviewVersion === task.reviewVersion && canDecide.value)
+      reviewComment.value = comment
+  }
 }
 
 async function reviewCurrentTask(approve: boolean) {
-  if (!activeTask.value?.canReview || !conferenceInfo.value || !reviewComment.value.trim()) return
+  if (!canDecide.value || !activeTask.value || saving.value || !conferenceInfo.value || !reviewComment.value.trim()) return
   completingTask.value = true
   try {
     await http.post(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/review`,
@@ -741,30 +786,54 @@ async function reviewCurrentTask(approve: boolean) {
 
 const canExecute = computed(() => !!conferenceInfo.value?.organizer || (!!activeTask.value?.principalUserId
   && activeTask.value.principalUserId === conferenceInfo.value?.currentUserId))
-const canCompleteTask = computed(() => {
-  if (!canExecute.value || openSubtasks.value > 0) return false
-  if (!activeTask.value) return false
-  if (pendingReview.value || mailTask.value || timestamp(activeTask.value.plannedStartTime) > now.value) return false
-  if (activeTask.value.requiresSubmission && !completionDesc.value.trim()) return false
-  if (activeTask.value.taskStatus === 'COMPLETED' || activeTask.value.taskStatus === 'CANCELLED') return false
-  if (activeTask.value.completionType === 'FILE_UPLOAD') {
-    if (activeTask.value.taskCode === 'IMPORT_POTENTIAL_AUTHOR_LIST') {
-      return taskAttachments.value.some(item =>
-        item.processType === 'POTENTIAL_AUTHOR_IMPORT'
-        && ['SUCCESS', 'PARTIAL_SUCCESS'].includes(item.processStatus || '')
-        && Number(item.successCount || 0) > 0)
-    }
-    return taskAttachments.value.length > 0
-  }
-  if (activeTask.value.completionType === 'SYSTEM_CHECK') {
-    const check = taskSystemCheck.value
-    return check?.canComplete === true && (!check.evidenceRequired || (
-      !!completionDesc.value.trim() && !attachmentLoading.value &&
-      taskAttachments.value.some(item => item.attachmentId === check.evidenceId)
-    ))
-  }
-  return true
+const archived = computed(() => conferenceInfo.value?.currentState === 'ARCHIVED')
+const canEdit = computed(() => !!activeTask.value && !archived.value && isOpen(activeTask.value) && !pendingReview.value)
+const canSubmit = computed(() => canEdit.value && canExecute.value && !mailTask.value)
+const canDecide = computed(() => !archived.value && pendingReview.value && !!activeTask.value?.canReview
+  && (!activeTask.value.completedBy || activeTask.value.completedBy !== conferenceInfo.value?.currentUserId))
+const blocked = computed(() => tasks.value.find(row => row.taskId === activeTask.value?.taskId)?.personalState === 'WAIT_DEPENDENCY')
+const requirements = computed(() => {
+  const task = activeTask.value
+  if (!task || !canSubmit.value) return []
+  return taskRequirements({
+    task, files:taskAttachments.value, check:taskSystemCheck.value,
+    description:completionDesc.value, subtasks:openSubtasks.value,
+    future:timestamp(task.plannedStartTime) > now.value, blocked:blocked.value,
+  })
 })
+const saving = computed(() => completingTask.value || assigningTask.value || attachmentLoading.value)
+const canCompleteTask = computed(() => canSubmit.value && !taskDetailLoading.value && !saving.value
+  && !detailError.value && !requirements.value.length)
+const nextAction = computed(() => {
+  const task = activeTask.value
+  if (!task) return ''
+  if (archived.value) return '会议已归档，可查看任务记录'
+  if (!isOpen(task)) return task.taskStatus === 'COMPLETED' ? '任务已完成' : '任务已取消'
+  if (pendingReview.value) return canDecide.value ? '核对提交内容后填写审核意见' : '已提交，等待其他成员审核'
+  if (mailTask.value) return '请到邮件中心核对发送进度'
+  if (!canExecute.value && task.canProvideEvidence) return '上传材料，交由负责人独立核对'
+  if (canManageAssignments.value && !task.principalUserId && !canSubmit.value) return '请安排负责人'
+  if (!canSubmit.value) return canManageAssignments.value ? '可核对进度或调整负责人' : '查看任务进度'
+  if (requirements.value.length) return '提交前还需要'
+  return task.requiresSubmission ? '材料已就绪，可提交审核' : '请核对结果，确认后标记完成'
+})
+function jumpTo(target: string) {
+  const section = document.getElementById('task-' + target)
+  section?.scrollIntoView({ block:'start' })
+  section?.querySelector<HTMLElement>('textarea, input:not([type=hidden])')?.focus({preventScroll:true})
+}
+async function closeDetail(done: () => void) {
+  if (saving.value) return
+  const task = activeTask.value
+  if (task && (reviewComment.value.trim() || completionDesc.value !== (task.completionDesc || '')
+      || completionUrl.value !== (task.completionUrl || ''))) {
+    const ok = await ElMessageBox.confirm('关闭后，未提交的说明、链接或审核意见会丢失。','放弃本次填写？',
+      {confirmButtonText:'放弃填写',cancelButtonText:'继续编辑'}).catch(() => false)
+    if (!ok) return
+  }
+  done()
+}
+function dismissTask() { void closeDetail(() => { taskDrawerVisible.value = false }) }
 
 function selectStage(stageId: number) {
   selectedStageId.value = stageId
@@ -798,7 +867,12 @@ function goUserManagement() {
   router.push(conferenceLocation('ConferenceUsers', confId.value))
 }
 
-watch(taskDrawerVisible, visible => { if (!visible) void inbox.value?.refresh() })
+watch(taskDrawerVisible, visible => {
+  if (!visible) {
+    detailRequest++
+    void inbox.value?.refresh()
+  }
+})
 watch(() => confId.value, loadDashboard, { immediate: true })
 onMounted(() => { clockTimer = setInterval(() => { now.value = Date.now() }, 60000) })
 onBeforeUnmount(() => { clearInterval(clockTimer) })
@@ -973,67 +1047,44 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
       </template>
     </main>
 
-    <el-drawer v-model="taskDrawerVisible" size="min(560px, 100vw)" :title="activeTask?.taskName || '任务详情'">
+    <el-drawer v-model="taskDrawerVisible" size="min(640px, 100vw)" :title="activeTask?.taskName || '任务详情'"
+      :before-close="closeDetail" destroy-on-close class="workflow-drawer">
       <div v-loading="taskDetailLoading" class="task-drawer">
+        <el-alert v-if="detailError" type="error" :title="detailError" :closable="false">
+          <el-button v-if="requestedTask" @click="openTaskDetail(requestedTask)">重新加载详情</el-button>
+        </el-alert>
         <template v-if="activeTask">
+          <section class="task-summary">
+            <small>{{ conferenceInfo?.title }} · {{ taskContext(activeTask) }}</small>
+            <h3>{{ nextAction }}</h3>
+            <div v-for="item in requirements" :key="item.label">
+              <button v-if="item.target" type="button" @click="jumpTo(item.target)">{{ item.label }} →</button>
+              <p v-else>{{ item.label }}</p>
+            </div>
+            <button v-if="canDecide" type="button" @click="jumpTo('submission')">核对第 {{ activeTask.reviewVersion || 1 }} 版提交内容 →</button>
+            <button v-if="canManageAssignments && !activeTask.principalUserId" type="button" @click="jumpTo('assign')">选择负责人 →</button>
+            <button v-if="canEdit && activeTask.canProvideEvidence && !canExecute && taskSystemCheck?.evidenceRequired" type="button" @click="jumpTo('materials')">上传核对材料 →</button>
+          </section>
           <div class="drawer-meta">
             <el-tag :type="getTaskStatusType(activeTask.taskStatus)" effect="plain">{{ getTaskStatusLabel(activeTask.taskStatus) }}</el-tag>
             <el-tag effect="plain">{{ completionLabel(activeTask.completionType) }}</el-tag>
+            <el-tag v-if="activeTask.requiresSubmission" effect="plain">需审核</el-tag>
           </div>
-          <p class="drawer-desc">{{ activeTask.taskDesc || '暂无任务说明' }}</p>
-          <el-button v-if="canAssignFromList && activeTask.principalUserId && activeTask.principalUserId !== conferenceInfo?.currentUserId
-            && ['NOT_STARTED','IN_PROGRESS','REJECTED'].includes(activeTask.taskStatus || '')"
-            type="primary" plain :loading="reminding" @click="remindLead">站内催办负责人</el-button>
           <div class="drawer-grid">
-            <span>建议负责角色：{{ roleLabel(activeTask.principalRole) }}</span>
-            <span>计划时间：{{ formatDate(activeTask.plannedStartTime) }} - {{ formatDate(activeTask.plannedEndTime) }}</span>
-            <span>完成人：{{ activeTask.completedByName || '尚未完成' }}</span>
-            <span>提交时间：{{ formatDateTime(activeTask.submittedAt) }}</span>
+            <span>负责人 · {{ activeTask.principalName || '待指派' }}</span>
+            <span>时间按 {{ conferenceInfo?.meetingZone || 'Asia/Shanghai' }} 显示</span>
+            <span>开始 · {{ formatDateTime(activeTask.plannedStartTime) }}</span>
+            <span :class="{ overdue: isOverdue(activeTask) }">截止 · {{ formatDateTime(activeTask.plannedEndTime) }}</span>
           </div>
-
-          <el-button v-if="conferenceInfo?.dataAccess?.operations.includes(recordTypes[activeTask.taskCode] ?? '')" type="primary" plain
-            @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
-            核对会务台账
-          </el-button>
-          <el-button v-if="conferenceInfo?.organizer && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
-            @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
-          <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
-            @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
-          <ReviewPanel v-if="conferenceInfo" :key="'review-'+activeTask.taskId" :conference-id="conferenceInfo.id"
-            :task-id="activeTask.taskId" :requires-review="!!activeTask.requiresSubmission"
-            :editable="conferenceInfo.currentState !== 'ARCHIVED' && isOpen(activeTask)"
-            :pending="pendingReview" :revision="activeTask.reviewVersion" @changed="reloadReview" />
-          <CollaborationPanel @pending="openSubtasks = $event" v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute)" :key="activeTask.taskId"
-            :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
-          <ToolHistory can-review v-if="conferenceInfo?.organizer && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
-          <ToolList :show-history="!conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId && isOpen(activeTask) && !pendingReview"
-            :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
-
-          <div v-if="canAssignFromList && activeTask.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE'" class="drawer-block">
-            <el-button type="primary" @click="router.push(conferenceLocation('ConferenceCommitteeInit', confId, { taskId: activeTask.taskId }))">管理委员与邀请</el-button>
-          </div>
-          <div v-if="canManageAssignments && isOpen(activeTask) && !pendingReview" class="drawer-block">
-            <div class="block-head">
-              <h3>负责人指派</h3>
-            </div>
-            <p v-if="!assigneeCandidates.length">暂无匹配的有效委员，请先邀请对应角色并等待接受。</p>
-            <el-select v-model="selectedAssigneeUserId" placeholder="选择匹配该角色的委员会成员" style="width: 100%">
-              <el-option
-                v-for="candidate in assigneeCandidates"
-                :key="candidate.userId"
-                :label="[candidate.memberName, candidate.memberEmail, candidate.affiliation, candidate.roleName || candidate.roleCode, (candidate.openTasks || 0) + ' 项待办'].filter(Boolean).join(' · ')"
-                :value="candidate.userId"
-              />
-            </el-select>
-            <el-button type="primary" :loading="assigningTask" :disabled="!selectedAssigneeUserId || selectedAssigneeUserId === activeTask.principalUserId" @click="assignCurrentTask">
-              {{ activeTask.principalUserId ? '转交主任务' : '确认指派' }}
-            </el-button>
-          </div>
-
-          <div v-if="activeTask.completionType === 'FILE_UPLOAD' || taskSystemCheck?.evidenceRequired" class="drawer-block">
+          <p v-if="activeTask.taskDesc" class="drawer-desc">{{ activeTask.taskDesc }}</p>
+          <el-alert v-if="activeTask.reviewComment" :closable="false"
+            :type="activeTask.taskStatus === 'REJECTED' ? 'warning' : 'info'"
+            :title="(activeTask.taskStatus === 'REJECTED' ? '退回意见' : '审核意见') + (activeTask.reviewedByName ? ' · ' + activeTask.reviewedByName : '')"
+            :description="activeTask.reviewComment" />
+          <div id="task-materials" v-if="activeTask.completionType === 'FILE_UPLOAD' || taskSystemCheck?.evidenceRequired" class="drawer-block">
             <div class="block-head">
               <h3>任务附件</h3>
-              <el-upload v-if="(canExecute || activeTask.canProvideEvidence) && isOpen(activeTask) && !pendingReview" :http-request="uploadTaskAttachment" :show-file-list="false">
+              <el-upload v-if="(canExecute || activeTask.canProvideEvidence) && canEdit" :disabled="saving" :http-request="uploadTaskAttachment" :show-file-list="false">
                 <el-button type="primary" :loading="attachmentLoading">上传文件</el-button>
               </el-upload>
             </div>
@@ -1058,21 +1109,21 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
                   </div>
                   <p>{{ formatDateTime(attachment.uploadedAt) }}</p>
                   <div v-if="attachment.processType" class="attachment-metrics">
-                    <span>Type: {{ attachment.processType }}</span>
-                    <span v-if="attachment.totalCount != null">Total {{ attachment.totalCount }}</span>
-                    <span v-if="attachment.successCount != null">Success {{ attachment.successCount }}</span>
-                    <span v-if="attachment.failedCount != null">Failed {{ attachment.failedCount }}</span>
-                    <span v-if="attachment.duplicateCount != null">Duplicate {{ attachment.duplicateCount }}</span>
+                    <span>类型 · {{ attachment.processType }}</span>
+                    <span v-if="attachment.totalCount != null">合计 {{ attachment.totalCount }}</span>
+                    <span v-if="attachment.successCount != null">成功 {{ attachment.successCount }}</span>
+                    <span v-if="attachment.failedCount != null">失败 {{ attachment.failedCount }}</span>
+                    <span v-if="attachment.duplicateCount != null">重复 {{ attachment.duplicateCount }}</span>
                   </div>
                   <p v-if="attachment.processMessage" class="attachment-message">{{ attachment.processMessage }}</p>
                 </div>
-                <el-button v-if="isOpen(activeTask) && !pendingReview" text type="danger" @click="deleteTaskAttachment(attachment.attachmentId)">删除</el-button>
+                <el-button v-if="canSubmit" :disabled="saving" text type="danger" @click="deleteTaskAttachment(attachment.attachmentId)">删除</el-button>
               </div>
             </div>
             <el-empty v-else description="尚未上传附件" />
           </div>
 
-          <div v-if="activeTask.completionType === 'SYSTEM_CHECK'" class="drawer-block">
+          <div id="task-checks" v-if="activeTask.completionType === 'SYSTEM_CHECK'" class="drawer-block">
             <div class="block-head">
               <h3>系统完成条件</h3>
               <el-button text type="primary" @click="loadTaskSystemCheck">重新检查</el-button>
@@ -1092,34 +1143,94 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             </div>
           </div>
 
-          <div class="drawer-block">
-            <h3>{{ activeTask.requiresSubmission ? '提交与复核' : '完成记录' }}</h3>
-            <p v-if="activeTask.reviewComment">审核人 {{ activeTask.reviewedByName }} · {{ activeTask.reviewComment }}</p>
-            <p v-if="isFuture(activeTask)">未到计划开始时间，暂不能提交。</p>
-            <p v-if="activeTask.requiresSubmission && !pendingReview && isOpen(activeTask) && !pendingReview">提交说明必填。每次重提生成新版本，提交人不能自审。</p>
-            <p v-if="mailTask">邮件按审核后的发送计划执行，所有收件人处理成功后完成。<el-button link type="primary" @click="goMailWorkflow">打开邮件审核</el-button></p>
-            <el-button v-if="activeTask.taskCode === 'CONFIGURE_MAIL_ACCOUNT'" link type="primary" @click="goMailAccount">配置并测试邮箱</el-button>
-            <el-input v-model="completionDesc" :readonly="pendingReview || !isOpen(activeTask)" type="textarea" :rows="4" :placeholder="taskSystemCheck?.evidenceRequired ? '请填写人工核对结论（必填）' : '填写完成说明，便于组织者追踪'" />
-            <el-input v-model="completionUrl" :readonly="pendingReview || !isOpen(activeTask)" class="completion-url" placeholder="相关链接（可选）" />
-          </div>
-
-          <div v-if="pendingReview" class="drawer-block">
-            <el-input v-if="activeTask.canReview" v-model="reviewComment" type="textarea" placeholder="请填写审核意见" />
-            <p v-else>等待有权限的其他成员复核。</p>
-          </div>
-          <div class="drawer-actions">
-            <el-button @click="taskDrawerVisible = false">关闭</el-button>
-            <el-button v-if="conferenceInfo?.organizer && activeTask.isCore === 0 && isOpen(activeTask) && !pendingReview" @click="waiveTask">不适用</el-button>
-            <template v-if="pendingReview && activeTask.canReview">
-              <el-button type="danger" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(false)">退回</el-button>
-              <el-button type="success" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(true)">审核通过</el-button>
+          <section id="task-submission" class="drawer-block">
+            <h3>{{ pendingReview ? '本次提交 · 第 ' + (activeTask.reviewVersion || 1) + ' 版' : canSubmit ? '填写办理结果' : '办理记录' }}</h3>
+            <p v-if="activeTask.submittedAt || activeTask.completedByName">
+              {{ activeTask.completedByName || '提交人' }} · {{ formatDateTime(activeTask.submittedAt || activeTask.actualEndTime) }}
+            </p>
+            <p v-if="mailTask">按审核后的发送计划执行，所有收件人处理成功后完成。<el-button link type="primary" @click="goMailWorkflow">打开邮件审核</el-button></p>
+            <el-button v-if="canEdit && activeTask.taskCode === 'CONFIGURE_MAIL_ACCOUNT'" link type="primary" @click="goMailAccount">配置并测试邮箱</el-button>
+            <template v-if="canSubmit">
+              <p v-if="activeTask.requiresSubmission">每次提交生成新版本，提交人不能自审。</p>
+              <label>{{ taskSystemCheck?.evidenceRequired ? '人工核对结论（必填）' : activeTask.requiresSubmission ? '提交说明（必填）' : '完成说明（选填）' }}
+                <el-input v-model="completionDesc" type="textarea" :rows="3" placeholder="说明已完成的工作和需要复核的内容" />
+              </label>
+              <label>相关链接（选填）<el-input v-model="completionUrl" placeholder="https://…" /></label>
             </template>
-            <el-button v-else-if="canExecute && !pendingReview && !mailTask && isOpen(activeTask)" type="success" :disabled="!canCompleteTask" :loading="completingTask" @click="completeCurrentTask">
-              {{ activeTask.requiresSubmission ? '提交审核' : '标记为已完成' }}
+            <template v-else>
+              <p>{{ completionDesc || '暂无办理说明' }}</p>
+              <a v-if="isMaterialLink(completionUrl)" :href="completionUrl" target="_blank" rel="noopener noreferrer">打开本次提交的材料 ↗</a>
+              <p v-else-if="completionUrl">{{ completionUrl }}</p>
+            </template>
+          </section>
+          <section v-if="canDecide" id="task-decision" class="drawer-block">
+            <label>审核意见（必填）
+              <el-input v-model="reviewComment" type="textarea" :rows="3" placeholder="通过时说明核对结果，退回时写明需要修改的内容" />
+            </label>
+          </section>
+
+          <el-button v-if="canAssignFromList && activeTask.principalUserId && activeTask.principalUserId !== conferenceInfo?.currentUserId
+            && ['NOT_STARTED','IN_PROGRESS','REJECTED'].includes(activeTask.taskStatus || '')"
+            type="primary" plain :loading="reminding" @click="remindLead">站内催办负责人</el-button>
+          <el-button v-if="conferenceInfo?.dataAccess?.operations.includes(recordTypes[activeTask.taskCode] ?? '')" type="primary" plain
+            @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
+            核对会务台账
+          </el-button>
+          <el-button v-if="conferenceInfo?.organizer && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+            @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
+          <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+            @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
+          <ReviewPanel v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute || activeTask.canReview)" :key="'review-'+activeTask.taskId" :conference-id="conferenceInfo.id"
+            :task-id="activeTask.taskId" :requires-review="!!activeTask.requiresSubmission"
+            :editable="conferenceInfo.currentState !== 'ARCHIVED' && isOpen(activeTask)"
+            :pending="pendingReview" :revision="activeTask.reviewVersion" @changed="reloadReview" />
+          <CollaborationPanel id="task-collaboration" :readonly="!canEdit" @checking="openSubtasks = undefined" @pending="openSubtasks = $event" v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute)" :key="activeTask.taskId"
+            :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
+          <ToolHistory :can-review="!archived" v-if="conferenceInfo?.organizer && activeTask.taskId" :conference-id="conferenceInfo.id" :task-id="activeTask.taskId" />
+          <ToolList :show-history="!conferenceInfo?.organizer" v-if="conferenceInfo?.id && activeTask.taskId && canEdit"
+            :conference-id="conferenceInfo.id" :short-name="confId" :task-id="activeTask.taskId" />
+
+          <div v-if="canAssignFromList && activeTask.taskCode === 'CONFIRM_CONFERENCE_COMMITTEE'" class="drawer-block">
+            <el-button type="primary" @click="router.push(conferenceLocation('ConferenceCommitteeInit', confId, { taskId: activeTask.taskId }))">管理委员与邀请</el-button>
+          </div>
+          <div id="task-assign" v-if="canManageAssignments && canEdit" class="drawer-block">
+            <div class="block-head">
+              <h3>负责人指派</h3>
+            </div>
+            <p v-if="!assigneeCandidates.length">暂无匹配的有效委员，请先邀请对应角色并等待接受。</p>
+            <el-select v-model="selectedAssigneeUserId" placeholder="选择匹配该角色的委员会成员" style="width: 100%">
+              <el-option
+                v-for="candidate in assigneeCandidates"
+                :key="candidate.userId"
+                :label="[candidate.memberName, candidate.memberEmail, candidate.affiliation, candidate.roleName || candidate.roleCode, (candidate.openTasks || 0) + ' 项待办'].filter(Boolean).join(' · ')"
+                :value="candidate.userId"
+              />
+            </el-select>
+            <el-button type="primary" :loading="assigningTask" :disabled="!selectedAssigneeUserId || selectedAssigneeUserId === activeTask.principalUserId" @click="assignCurrentTask">
+              {{ activeTask.principalUserId ? '转交主任务' : '确认指派' }}
             </el-button>
           </div>
+
         </template>
       </div>
+      <template #footer>
+        <div v-if="activeTask" class="task-footer">
+          <button v-if="canDecide && !reviewComment.trim()" type="button" @click="jumpTo('decision')">请先填写审核意见 ↑</button>
+          <button v-else-if="requirements[0]?.target" type="button" @click="jumpTo(requirements[0].target)">{{ requirements[0].label }} ↑</button>
+          <span v-else-if="requirements.length">{{ requirements[0]?.label }}</span>
+          <div class="drawer-actions">
+            <el-button :disabled="saving" @click="dismissTask">关闭</el-button>
+            <el-button v-if="conferenceInfo?.organizer && activeTask.isCore === 0 && canEdit" :disabled="saving" @click="waiveTask">不适用</el-button>
+            <template v-if="canDecide">
+              <el-button type="danger" plain :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(false)">退回修改</el-button>
+              <el-button type="primary" :loading="completingTask" :disabled="!reviewComment.trim()" @click="reviewCurrentTask(true)">审核通过</el-button>
+            </template>
+            <el-button v-else-if="canSubmit" type="primary" :disabled="!canCompleteTask" :loading="completingTask" @click="completeCurrentTask">
+              {{ activeTask.requiresSubmission ? activeTask.taskStatus === 'REJECTED' ? '重新提交审核' : '提交审核' : '标记为已完成' }}
+            </el-button>
+          </div>
+        </div>
+      </template>
     </el-drawer>
   </div>
 </template>
@@ -1220,10 +1331,32 @@ h2 { margin:0; font-size:17px; font-weight:700; }
 .stage-card.selected { box-shadow:inset 0 0 0 2px #315fce; }
 .stage-range { line-height:1.5; }
 .task-drawer {
-  display: grid;
+  min-height:120px;
+  overflow-wrap:anywhere;
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
   gap: 18px;
 }
 
+.task-drawer :deep(.collab),.task-drawer :deep(.handoff) { margin:0 }
+.task-drawer > .drawer-block { grid-template-columns:minmax(0,1fr) }
+.task-drawer .drawer-desc { white-space:pre-wrap }
+.task-drawer :deep(.el-alert__description) { color:#764116 }
+.task-summary { background:linear-gradient(120deg,#102e45,#134e59); padding:18px; color:white; border-radius:14px }
+.task-summary h3 { margin:6px 0; font-size:18px }
+.task-summary small { color:#c8e8ee }
+.task-summary button,.task-footer button:not(.el-button) {
+  font:inherit; font-size:14px; cursor:pointer; color:#ffdc96; background:none; border:0; text-align:left; padding:6px 0; min-height:40px;
+}
+.task-footer button:not(.el-button) { color:#08665b; font-weight:600 }
+.task-footer { text-align:left; font-size:14px }
+.task-footer :deep(.el-button) { min-height:44px; margin:0 }
+.drawer-block p { margin:0; white-space:pre-wrap }
+.drawer-block label { display:grid; gap:8px; font-weight:600 }
+.drawer-grid .overdue { color:#ab3626; font-weight:600 }
+.task-drawer :deep(.el-button) { white-space:normal; min-height:40px }
+:global(.workflow-drawer .el-drawer__header) { margin-bottom:0; overflow-wrap:anywhere; color:#17324d; font-weight:700 }
+:global(.workflow-drawer .el-drawer__footer) { border-top:1px solid #dae4ed; padding:8px 16px 14px }
 .drawer-meta {
   display: flex;
   gap: 10px;
@@ -1238,6 +1371,7 @@ h2 { margin:0; font-size:17px; font-weight:700; }
 
 .drawer-grid {
   display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
   gap: 10px;
   color: #475569;
   font-size: 13px;
