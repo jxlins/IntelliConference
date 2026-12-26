@@ -72,9 +72,15 @@ public class PaperLedger {
         return List.copyOf(rows.values());
     }
 
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public List<Change> importRows(Long id, String actor, List<Paper> submitted, boolean confirm) {
+        return importRows(id,actor,submitted,confirm,null,null);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public List<Change> importRows(Long id,String actor,List<Paper> submitted,boolean confirm,String source,Integer version) {
         authorize(id, actor, confirm, true);
+        if (version!=null && version!=ResultBatches.version(db,id)) throw new ClientException("名单已变化，请刷新后重新预览");
         Map<String, Long> contacts = new HashMap<>();
         db.query("""
                 SELECT DISTINCT c.id,c.email FROM conf_member m JOIN conf_contact_pool c ON c.id=m.contact_id
@@ -91,6 +97,12 @@ public class PaperLedger {
         if (changes.stream().anyMatch(c -> !Set.of("新增", "已存在", "补录决议").contains(c.status()))) {
             throw new ClientException("导入存在冲突，请重新预览并修正");
         }
+        var delta = changes.stream().filter(c -> !"已存在".equals(c.status())).map(c -> {
+            var previous = existing.get(c.paper().number());
+            return new ResultBatches.Delta(c.paper().number(),previous==null ? null : previous.decision(),c.paper().decision());
+        }).toList();
+        if (delta.isEmpty()) return changes;
+        ResultBatches.baseline(db,id,actor);
         for (Change change : changes) {
             Paper p = change.paper();
             if ("补录决议".equals(change.status())) {
@@ -109,6 +121,7 @@ public class PaperLedger {
                         id, p.number(), i + 1, contacts.get(p.authors().get(i)));
             }
         }
+        ResultBatches.append(db,id,actor,source==null || source.isBlank() ? "外部导入" : source.strip(),delta);
         return changes;
     }
 }

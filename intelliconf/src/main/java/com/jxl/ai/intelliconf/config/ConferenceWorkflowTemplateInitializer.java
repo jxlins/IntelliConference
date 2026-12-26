@@ -34,6 +34,7 @@ public class ConferenceWorkflowTemplateInitializer implements ApplicationRunner 
                 new ClassPathResource("database/conf_workflow_profile.sql"),
                 new ClassPathResource("database/conf_operation.sql"),
                 new ClassPathResource("database/conf_paper.sql"),
+                new ClassPathResource("database/conf_result_batch.sql"),
                 new ClassPathResource("database/conf_paper_milestone.sql"),
                 new ClassPathResource("database/conf_registration.sql"),
                 new ClassPathResource("database/conf_program.sql"),

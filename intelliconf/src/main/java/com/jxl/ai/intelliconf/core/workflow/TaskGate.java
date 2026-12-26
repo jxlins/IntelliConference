@@ -20,7 +20,8 @@ public class TaskGate {
     public Coverage coverage(Long id) {
         if (tasks.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId,id).eq(ConfTaskDO::getTaskCode,"ACK_RESULTS")
-                .eq(ConfTaskDO::getTaskStatus,"COMPLETED")) == 0 || tasks.unresolvedRecords(id,"RESULT") > 0) {
+                .eq(ConfTaskDO::getTaskStatus,"COMPLETED")) == 0 || tasks.unresolvedRecords(id,"RESULT") > 0
+                || registrations.needsSignature(id)) {
             return new Coverage("请先由会议秘书确认外部结果回执并完成名单签收",List.of(),false);
         }
         return registrations.coverage(id);
@@ -84,6 +85,9 @@ public class TaskGate {
             if (tasks.incompleteProgram(task.getConferenceId(),actual)>0)
                 throw new ClientException(actual ? "请先在议程中确认每场报告结果" : "请先安排有效场次");
         }
+        if (Set.of("ACK_RESULTS","PUBLISH_FINAL_PROGRAM","PUBLISH_PROCEEDINGS","CLOSE_CONFERENCE_PROJECT")
+                .contains(task.getTaskCode()) && registrations.needsSignature(task.getConferenceId()))
+            throw new ClientException("请先由会议秘书或组织者在论文与作者签收最新版本");
         String kind = RECORDS.get(task.getTaskCode());
         if (kind != null && tasks.unresolvedRecords(task.getConferenceId(),kind)>0) {
             if ("RESULT".equals(kind)) throw new ClientException("请由会议秘书或组织者在会务台账确认外部结果回执，并处理所有待办交接");

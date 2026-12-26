@@ -95,6 +95,7 @@ onMounted(refresh)
       <el-tabs v-model="kind" @tab-change="search = state = ''">
         <el-tab-pane v-for="k in allowed" :key="k" :label="categories[k]" :name="k" />
       </el-tabs>
+      <p v-if="kind === 'RESULT'">请在「论文与作者」签收最新版本，签收后会自动生成只读回执。手工新增记录仅用于补充说明，不能代替名单签收。</p>
       <RecordFilters v-model="search" v-model:state="state" :options="states"
         placeholder="编号、名称、对接人、地点或备注" :count="filtered.length" :total="visible.length" />
       <el-table :data="filtered" stripe :empty-text="visible.length ? '没有匹配的记录，请调整筛选' : '此类别暂无记录'">

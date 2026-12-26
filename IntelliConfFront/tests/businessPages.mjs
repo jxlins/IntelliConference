@@ -17,6 +17,12 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
     await click('重置筛选')
     await wait(() => get('.business-page')?.innerText.includes(record),page+' reset')
     if (page === 'papers') {
+      get('.results summary').click()
+      await wait(() => button('确认签收')?.disabled,'signature requires receipt')
+      input('.results form input[placeholder="新回执编号"]','demo-receipt')
+      input('.results form input[placeholder="核对依据或外部通知凭据"]','verified')
+      await click('确认签收')
+      await wait(() => get('.results')?.innerText.includes('签收回执 demo-receipt'),'signed result version')
       await click('缺终稿 1')
       await wait(() => get('.gap-list [aria-pressed=true]'), 'paper gap selection')
       input('.record-filters input','actual@example.invalid')
@@ -31,8 +37,18 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
       await wait(() => !get('.progress-detail') && get('.el-table .el-button') && !button('缺终稿 1'),'refresh paper progress')
       get('.el-table .el-button').click()
       await wait(() => get('.progress-detail')?.innerText.includes('test-receipt') && button('撤回确认'),'saved paper reference')
-      get('.el-drawer__close-btn').click()
-      await wait(() => !get('.progress-detail'),'close paper details')
+      get('.withdraw summary').click()
+      await wait(() => button('确认撤稿')?.disabled,'withdrawal needs confirmation')
+      input('.withdraw input[placeholder^="撤稿依据"]','author request')
+      input('.withdraw input[placeholder^="再次输入"]','wrong')
+      if (!button('确认撤稿').disabled) throw Error('wrong paper number')
+      input('.withdraw input[placeholder^="再次输入"]','P-01')
+      await click('确认撤稿')
+      await wait(() => !get('.progress-detail') && get('.results')?.innerText.includes('第 2 版')
+        && get('.results').innerText.includes('待签收') && !get('.gap-list'),'withdrawal invalidates signature')
+      await click('撤稿记录')
+      await wait(() => get('.progress-detail')?.innerText.includes('test-receipt'),'withdrawn history retained')
+      if (button('撤回确认') || get('.withdraw')) throw Error('withdrawn paper editable')
     }
     if (page === 'program') {
       input('.record-filters input','P-01 主持人')
@@ -72,7 +88,8 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
 
 export function businessFixture(path) {
   const person = {name:'测试参会者',email:'demo@example.invalid',papers:['P-01'],amount:0,currency:'CNY',state:'FREE',role:'AUTHOR'}
-  if (path.endsWith('/papers/progress')) return {owner:true,editable:true,publication:'ENABLED',rows:[{
+  if (path.endsWith('/papers/progress')) return {owner:true,editable:true,publication:'ENABLED',canSign:true,canWithdraw:true,
+    batches:[{version:1,source:'Sample',total:1,accepted:1,pending:0,changes:[{number:'P-01',decision:'ACCEPTED'}]}],rows:[{
     paper:{number:'P-01',title:'模拟论文',authors:[person.email],decision:'ACCEPTED'},covered:true,
     registrations:[{email:person.email,state:'FREE',checkedIn:true}],marks:{},
     slots:[{number:'S1',room:'A',speaker:person.email,outcome:'SUBSTITUTE',presenter:'actual@example.invalid'}],

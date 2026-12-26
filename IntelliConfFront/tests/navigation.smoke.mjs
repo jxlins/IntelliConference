@@ -239,6 +239,7 @@ let mismatch = true
 let failReview = true
 let missingRegistrations = true
 let paperMark
+let receipt, withdrawn
 let field
 let lifecycle
 let pending
@@ -267,6 +268,18 @@ const server = createServer((req, res) => {
       return res.end(JSON.stringify({code:valid ? '0' : '1',data:null}))
     }
     if (lifecycle(req,res,path)) return
+    if (['/api/conferences/1/papers/sign','/api/conferences/1/papers/withdraw'].includes(path) && req.method==='POST') {
+      let body = ''
+      req.on('data',chunk => { body += chunk })
+      req.on('end',() => {
+        const input = JSON.parse(body)
+        if (path.endsWith('/sign') && input.version===1 && input.memo==='verified') receipt = input.reference
+        else if (receipt && input.version===1 && input.number==='P-01' && input.reason==='author request') withdrawn = true
+        else return res.end(JSON.stringify({code:'1',message:'模拟版本冲突'}))
+        res.end(JSON.stringify({code:'0',data:null}))
+      })
+      return
+    }
     if (path === '/api/conferences/1/papers/progress' && req.method === 'POST') {
       let body = ''
       req.on('data',chunk => { body += chunk })
@@ -281,6 +294,13 @@ const server = createServer((req, res) => {
     }
     const fixture = businessFixture(path) || toolFixture(path)
     if (path === '/api/conferences/1/papers/progress' && paperMark) fixture.rows[0].marks.FINAL = paperMark
+    if (path === '/api/conferences/1/papers/progress' && receipt) {
+      fixture.batches[0].receipt = receipt
+      if (withdrawn) {
+        fixture.rows[0].paper.decision = 'WITHDRAWN'
+        fixture.batches.unshift({version:2,accepted:0,total:1,pending:0,changes:[{number:'P-01',previous:'ACCEPTED',decision:'WITHDRAWN'}]})
+      }
+    }
     if (fixture) return res.end(JSON.stringify({code:'0',data:fixture}))
     if (path.endsWith('/1/tasks/3/system-check')) {
       const data = { canComplete:!missingRegistrations, missingPaperNumbers:missingRegistrations ? ['P1','P2'] : [],
@@ -381,6 +401,8 @@ try {
     failReview = true
     missingRegistrations = true
     paperMark = undefined
+    receipt = undefined
+    withdrawn = false
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [

@@ -20,7 +20,7 @@ public final class OrganizerPlan {
     public static String instructions(String code, String fallback) {
         return switch (code) {
             case "IMPORT_EXTERNAL_RESULTS" -> "程序主席在论文台账导入全部结果，核对未决稿后完成任务，交会议秘书签收。";
-            case "ACK_RESULTS" -> "会议秘书核对论文台账，在会务台账确认外部结果交接回执，完成签收后交注册主席。";
+            case "ACK_RESULTS" -> "会议秘书在论文与作者签收最新名单，处理会务台账中的待办交接，返回完成任务后交注册主席。";
             case "TRACK_AUTHOR_REGISTRATION" -> "注册主席检查缺口稿号，联系组织者登记或更正注册，再重新检查。";
             default -> fallback;
         };

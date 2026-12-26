@@ -26,7 +26,8 @@ public class ProgramService {
                        @NotBlank String outcome,@NotNull @Email @Size(max=150) String presenter,
                        @NotNull @Size(max=500) String memo,@PositiveOrZero int revision) {}
     public record Change(String number,int revision,String summary,List<String> recipients) {}
-    public record Agenda(String zone,boolean archived,List<Slot> slots,List<Change> changes,List<String> attendance) {}
+    public record Agenda(String zone,boolean archived,List<Slot> slots,List<Change> changes,List<String> attendance,
+                         List<String> withdrawnSlots) {}
     private record Meeting(ZoneId zone,boolean archived,Instant opening,Instant closing,DataAccess access) {}
 
     private Meeting conference(long id,String user,boolean write) {
@@ -66,8 +67,13 @@ public class ProgramService {
             schedule = schedule.stream().map(s -> new Slot(s.number(),s.title(),s.room(),s.speaker(),s.chair(),
                     s.paper(),s.start(),s.end(),List.of(),s.outcome(),s.presenter(),"",s.revision())).toList();
         }
+        var withdrawn=db.queryForList("""
+                SELECT p.slot_no FROM conf_program p JOIN conf_paper a
+                ON p.conference_id=a.conference_id AND p.paper_no=a.paper_no
+                WHERE p.conference_id=? AND a.decision='WITHDRAWN'
+                """,String.class,id);
         if (!meeting.access().owner()) {
-            return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,List.of(),List.of());
+            return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,List.of(),List.of(),withdrawn);
         }
         var changes=db.query("""
                 SELECT slot_no,revision,summary,recipients FROM conf_program_change
@@ -77,7 +83,7 @@ public class ProgramService {
                 SELECT email FROM conf_registration WHERE conference_id=? AND checked_in_at IS NOT NULL
                 AND state IN ('PAID','FREE','WAIVED') ORDER BY email
                 """,String.class,id);
-        return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,changes,attendance);
+        return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,changes,attendance,withdrawn);
     }
 
     private Instant instant(LocalDateTime local,ZoneId zone) {

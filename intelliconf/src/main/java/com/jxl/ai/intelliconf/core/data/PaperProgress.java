@@ -26,7 +26,8 @@ public class PaperProgress {
                        Boolean speakerCheckedIn, Boolean presenterCheckedIn) {}
     public record Row(PaperLedger.Paper paper, boolean covered, List<Registration> registrations,
                       List<Slot> slots, Map<String,Mark> marks) {}
-    public record View(boolean owner, boolean editable, String publication, List<Row> rows) {}
+    public record View(boolean owner, boolean editable, String publication, List<Row> rows,
+                       List<ResultBatches.Batch> batches,boolean canSign,boolean canWithdraw) {}
 
     private String publication(long id) {
         return db.query("""
@@ -44,8 +45,9 @@ public class PaperProgress {
         boolean owner = roles.contains("ORGANIZER");
         boolean publisher = owner || roles.contains("PUBLICATION_CHAIR");
         String mode = publication(id);
-        boolean editable = publisher && "ENABLED".equals(mode) && Boolean.TRUE.equals(db.queryForObject(
+        boolean open = Boolean.TRUE.equals(db.queryForObject(
                 "SELECT COALESCE(current_state,'')<>'ARCHIVED' FROM conferences WHERE id=?",Boolean.class,id));
+        boolean editable = publisher && "ENABLED".equals(mode) && open;
 
         // Fetch each relation once. Multiple authors must not multiply registrations or slots.
         var covered = new HashSet<String>();
@@ -89,7 +91,8 @@ public class PaperProgress {
         },id);
         return new View(owner,editable,mode,list.stream().map(p -> new Row(p,covered.contains(p.number()),
                 registrations.getOrDefault(p.number(),List.of()),slots.getOrDefault(p.number(),List.of()),
-                marks.getOrDefault(p.number(),Map.of()))).toList());
+                marks.getOrDefault(p.number(),Map.of()))).toList(),ResultBatches.history(db,id),
+                open && (owner || roles.contains("SECRETARY")),open && (owner || roles.contains("PROGRAM_CHAIR")));
     }
 
     @Transactional

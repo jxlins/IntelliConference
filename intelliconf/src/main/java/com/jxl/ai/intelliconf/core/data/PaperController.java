@@ -17,6 +17,19 @@ import java.util.List;
 public class PaperController {
     private final PaperLedger ledger;
     private final PaperProgress progress;
+    private final ResultBatches results;
+
+    @PostMapping("/sign")
+    public Result<Void> sign(@PathVariable Long conferenceId,@Valid @RequestBody ResultBatches.Sign input) {
+        results.sign(conferenceId,UserContext.getUserId(),input);
+        return Results.success();
+    }
+
+    @PostMapping("/withdraw")
+    public Result<Void> withdraw(@PathVariable Long conferenceId,@Valid @RequestBody ResultBatches.Withdraw input) {
+        results.withdraw(conferenceId,UserContext.getUserId(),input);
+        return Results.success();
+    }
 
     @GetMapping("/progress")
     public Result<PaperProgress.View> progress(@PathVariable Long conferenceId) {
@@ -28,7 +41,8 @@ public class PaperController {
         progress.record(conferenceId, UserContext.getUserId(), update);
         return Results.success();
     }
-    public record Batch(@NotEmpty @Size(max=500) List<@NotNull @Valid Paper> rows) {}
+    public record Batch(@NotEmpty @Size(max=500) List<@NotNull @Valid Paper> rows,
+                        @Size(max=200) String source,@PositiveOrZero Integer version) {}
 
     @GetMapping
     public Result<List<PaperLedger.Paper>> list(@PathVariable Long conferenceId) {
@@ -37,11 +51,11 @@ public class PaperController {
 
     @PostMapping("/preview")
     public Result<List<PaperLedger.Change>> preview(@PathVariable Long conferenceId, @Valid @RequestBody Batch batch) {
-        return Results.success(ledger.importRows(conferenceId, UserContext.getUserId(), batch.rows(), false));
+        return Results.success(ledger.importRows(conferenceId, UserContext.getUserId(), batch.rows(), false,batch.source(),batch.version()));
     }
 
     @PostMapping("/confirm")
     public Result<List<PaperLedger.Change>> confirm(@PathVariable Long conferenceId, @Valid @RequestBody Batch batch) {
-        return Results.success(ledger.importRows(conferenceId, UserContext.getUserId(), batch.rows(), true));
+        return Results.success(ledger.importRows(conferenceId, UserContext.getUserId(), batch.rows(), true,batch.source(),batch.version()));
     }
 }

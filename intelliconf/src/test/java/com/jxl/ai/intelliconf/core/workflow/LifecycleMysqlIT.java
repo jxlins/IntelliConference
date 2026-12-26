@@ -2,6 +2,7 @@ package com.jxl.ai.intelliconf.core.workflow;
 
 import cn.hutool.core.bean.BeanUtil;
 import com.jxl.ai.intelliconf.core.data.PaperLedger;
+import com.jxl.ai.intelliconf.core.data.ResultBatches;
 import com.jxl.ai.intelliconf.core.data.PaperProgress;
 import com.jxl.ai.intelliconf.core.data.ProgramService;
 import com.jxl.ai.intelliconf.core.data.RegistrationService;
@@ -758,6 +759,14 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> papers.importRows(2L,"4",List.of(mismatchPaper),true));
         papers.importRows(2L,"4",results,true);
         papers.importRows(2L,"4",results,true);
+        var batches = new ResultBatches(db,members,records);
+        var progress = new PaperProgress(db,members,papers);
+        var history = progress.view(2L,"4").batches();
+        assertEquals(3,history.size());
+        assertEquals(2,history.get(0).accepted());
+        assertEquals(1,history.get(1).pending());
+        var sign = new ResultBatches.Sign(3,"receipt-03","verified");
+        assertThrows(ClientException.class, () -> batches.sign(2L,"4",sign));
         service.completeTask(2L,imported,"4",handoffCmd);
         login("2");
         assertTrue(service.getTaskDetail(2L,ack,"2").getTaskDesc().contains("Demo Registrar"));
@@ -766,6 +775,13 @@ class LifecycleMysqlIT {
                 "CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"verified",0);
         records.save(2L,"2",receipt);
         assertThrows(ClientException.class, () -> records.save(2L,"2",receipt));
+        assertThrows(ClientException.class, () -> service.completeTask(2L,ack,"2",handoffCmd));
+        assertThrows(ClientException.class, () -> batches.sign(2L,"2",new ResultBatches.Sign(2,"old","old")));
+        batches.sign(2L,"2",sign);
+        assertThrows(ClientException.class, () -> batches.sign(2L,"2",sign));
+        var editReceipt = new com.jxl.ai.intelliconf.core.data.Operations.Entry("RESULT","receipt-03","edited",
+                "CANCELLED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"removed",1);
+        assertThrows(ClientException.class, () -> records.save(2L,"2",editReceipt));
         login("51");
         assertFalse(service.getTaskSystemCheck(2L,tracking,"51").getCanComplete());
         assertTrue(service.getTaskSystemCheck(2L,tracking,"51").getMissingPaperNumbers().isEmpty());
@@ -786,7 +802,6 @@ class LifecycleMysqlIT {
         var expectedGaps = List.of(new RegistrationService.Gap("P1","Example",authors),
                 new RegistrationService.Gap("P2","Example",authors));
         assertEquals(expectedGaps, registrations.gaps(2));
-        var progress = new PaperProgress(db,members,papers);
         assertThrows(ClientException.class, () -> progress.view(2L,"51"));
         var initial = progress.view(2L,"1");
         assertTrue(initial.editable());
@@ -863,6 +878,30 @@ class LifecycleMysqlIT {
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 "guest@example.org","Guest","WAIVED","USD",java.math.BigDecimal.ZERO,"approved",List.of(),0,null));
         assertEquals(2,registrations.ledger(2,"1").rows().size());
+        var cancel = new ResultBatches.Withdraw(3,"P2","author request");
+        var planned = new ProgramService.Slot("S4","Second","A",paid.email(),"chair@example.org",
+                "P2",sessionStart,sessionStart.plusMinutes(15),List.of(),"PLANNED","","",0);
+        program.save(2L,"1",planned);
+        login("3");
+        assertThrows(ClientException.class, () -> batches.withdraw(2L,"3",cancel));
+        login("4");
+        assertThrows(ClientException.class, () -> batches.withdraw(1L,"4",cancel));
+        batches.withdraw(2L,"4",cancel);
+        assertThrows(ClientException.class, () -> batches.withdraw(2L,"4",cancel));
+        assertEquals(4,progress.view(2L,"4").batches().size());
+        assertEquals(List.of(expectedGaps.get(0)),registrations.gaps(2));
+        assertThrows(ClientException.class, () -> registrations.reminders(2));
+        login("51");
+        assertTrue(service.getTaskSystemCheck(2L,tracking,"51").getMissingPaperNumbers().isEmpty());
+        login("2");
+        batches.sign(2L,"2",new ResultBatches.Sign(4,"receipt-04","withdrawal checked"));
+        login("1");
+        assertEquals(1,registrations.reminders(2).size());
+        assertEquals("CANCELLED",program.get(2L,"1").slots().get(0).outcome());
+        assertEquals(List.of("S4"),program.get(2L,"1").withdrawnSlots());
+        assertEquals(2,program.get(2L,"1").changes().get(0).recipients().size());
+        assertEquals(List.of("P1"),registrations.ledger(2,"1").rows().stream()
+                .filter(r -> r.email().equals(paid.email())).findFirst().orElseThrow().papers());
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
         planner.apply(2,"1",new PlanService.Profile(2,online));
         // Switching back keeps the three completed review steps as history.
@@ -900,13 +939,13 @@ class LifecycleMysqlIT {
         program.save(2L,"1",moved);
         assertThrows(ClientException.class, () -> program.save(2L,"1",moved));
         var agenda=program.get(2L,"1");
-        assertEquals("other@example.org",agenda.slots().get(0).presenter());
+        assertEquals("other@example.org",agenda.slots().stream().filter(s -> s.number().equals("S1")).findFirst().orElseThrow().presenter());
         var afterSwitch = progress.view(2L,"1");
         assertFalse(afterSwitch.editable());
         assertEquals("other@example.org",afterSwitch.rows().get(0).slots().get(0).presenter());
         assertEquals(3,afterSwitch.rows().get(0).marks().get("FINAL").revision());
         assertTrue(afterSwitch.rows().get(1).slots().isEmpty());
-        assertEquals(4,agenda.changes().get(0).recipients().size());
+        assertEquals(4,agenda.changes().stream().filter(c -> c.number().equals("S1")).findFirst().orElseThrow().recipients().size());
         assertEquals(0,tasks.incompleteProgram(2L,true));
         service.waiveTask(2L,optional,"1","not required");
         assertEquals("CANCELLED",tasks.selectById(optional).getTaskStatus());

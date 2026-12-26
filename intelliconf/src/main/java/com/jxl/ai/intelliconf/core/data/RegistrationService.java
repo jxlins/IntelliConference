@@ -63,8 +63,16 @@ public class RegistrationService {
     }
 
     public List<ContactDTO> reminders(long id) {
+        if (needsSignature(id)) throw new ClientException("最新录用名单尚未签收，请先在论文与作者核对");
         return gaps(id).stream().flatMap(g -> g.emails().stream()).distinct()
                 .map(email -> ContactDTO.builder().name("Author").email(email).build()).toList();
+    }
+
+    public boolean needsSignature(long id) {
+        return db.queryForObject("""
+                SELECT COUNT(*) FROM conf_workflow_profile WHERE conference_id=?
+                AND JSON_CONTAINS(settings,JSON_QUOTE('papers'),'$.features')
+                """,Integer.class,id)>0 && !ResultBatches.signed(db,id);
     }
 
     public String resultIssue(long id) {

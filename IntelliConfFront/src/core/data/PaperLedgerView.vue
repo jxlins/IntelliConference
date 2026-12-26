@@ -10,6 +10,7 @@ import { resolveConference } from '../conference'
 import { getConferenceId } from '../../router/navigation'
 
 import PaperProgressDrawer from './PaperProgressDrawer.vue'
+import ResultBatches from './ResultBatches.vue'
 import { gapNames, gaps, type Gap, type Paper, type Progress, type ProgressRow } from './paperProgress'
 interface Change { paper: Paper; status: string }
 const route = useRoute()
@@ -35,6 +36,7 @@ const counts = computed(() => {
   return result
 })
 const text = ref('')
+const source = ref('')
 const preview = ref<Change[]>([])
 const canImport = ref(false)
 const busy = ref(false)
@@ -72,7 +74,8 @@ async function request(action: 'list' | 'preview' | 'confirm') {
     if (!access?.paperRead || (action !== 'list' && !canImport.value)) throw new Error('无权执行此操作')
     const url = `/api/conferences/${conferenceId}/papers`
     if (action !== 'list') {
-      const { data } = await http.post(url + '/' + action, { rows: rows() })
+      const { data } = await http.post(url + '/' + action, { rows: rows(),source:source.value.trim(),
+        version:progress.value?.batches?.[0]?.version ?? 0 })
       if (id !== latest) return
       if (data.code !== '0') throw new Error(data.message || '请检查编号、状态与邮箱格式')
       if (action === 'preview') {
@@ -80,6 +83,7 @@ async function request(action: 'list' | 'preview' | 'confirm') {
         return
       }
       text.value = ''
+      source.value = ''
       preview.value = []
       ElMessage.success('导入成功')
     }
@@ -104,6 +108,7 @@ watch(shortName, () => {
   progress.value = undefined
   search.value = state.value = gap.value = ''
   text.value = ''
+  source.value = ''
   preview.value = []
   void request('list')
 }, { immediate: true })
@@ -116,6 +121,7 @@ watch(shortName, () => {
       <summary>从电子表格导入论文</summary>
       <p>每篇一行，不含表头。按编号、标题、状态、作者邮箱的顺序复制四列。同稿作者按署名顺序用分号分隔，邮箱须已加入本会议。</p>
       <p>状态可填 PENDING、ACCEPTED、REJECTED 或 WITHDRAWN。仅待决议稿可补录最终结果，标题和作者顺序须保持一致。其他变更会暂停整批导入。</p>
+      <el-input v-model="source" maxlength="200" placeholder="来源平台或外部批次编号（选填）" :disabled="busy" @input="preview = []" />
       <el-input v-model="text" type="textarea" :rows="4" :disabled="busy"
         placeholder="A-01    Example Paper    ACCEPTED    a@example.org;b@example.org" @input="preview = []" />
       <div class="actions">
@@ -130,6 +136,7 @@ watch(shortName, () => {
         <el-table-column prop="status" label="核对结果" />
       </el-table>
     </details>
+    <ResultBatches v-if="progress && papers.length" :view="progress" :api="api" :decisions="decisions" @saved="request('list')" />
     <div v-if="counts.size" class="gap-list" aria-label="本会录用稿缺口">
       <strong>全会录用稿</strong>
       <button v-for="[key,count] in counts" :key="key" type="button" :aria-pressed="gap === key"
@@ -141,6 +148,7 @@ watch(shortName, () => {
       <el-table-column v-if="compact" label="稿件与署名" min-width="140">
             <template #default="{row}"><div class="compact-row"><strong>{{ row.number }} · {{ row.title }}</strong><span>{{ decisions[row.decision] }}</span><span>{{ row.authors.join('、') }}</span>
               <el-button v-if="row.decision === 'ACCEPTED'" link type="primary" @click="selected = row.detail">逐稿进度（{{ row.missing.length }} 项待核对）</el-button>
+              <el-button v-else-if="row.decision === 'WITHDRAWN'" link type="primary" @click="selected = row.detail">撤稿记录</el-button>
             </div></template>
           </el-table-column>
           <template v-else>
@@ -153,6 +161,7 @@ watch(shortName, () => {
         <el-table-column label="逐稿进度" width="150">
           <template #default="{ row }">
             <el-button v-if="row.decision === 'ACCEPTED'" link type="primary" @click="selected = row.detail">{{ row.missing.length }} 项待核对 ›</el-button>
+            <el-button v-else-if="row.decision === 'WITHDRAWN'" link type="primary" @click="selected = row.detail">撤稿记录</el-button>
             <span v-else>—</span>
           </template>
         </el-table-column>

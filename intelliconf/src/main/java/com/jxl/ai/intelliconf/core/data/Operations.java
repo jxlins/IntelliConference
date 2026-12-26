@@ -57,6 +57,9 @@ public class Operations {
     public void save(Long id,String user,Entry e) {
         if (e.kind() == null) throw new ClientException("缺少记录类别");
         boolean owner = authorize(id,user,e.kind()).owner();
+        if ("RESULT".equals(e.kind()) && e.revision()>0 && db.queryForObject("""
+                SELECT COUNT(*) FROM conf_result_batch WHERE conference_id=? AND receipt_ref=?
+                """,Integer.class,id,e.ref().strip())>0) throw new ClientException("版本签收回执只读，请在论文与作者核对名单版本");
         if (!owner && (e.amount().signum() != 0 || !"CNY".equals(e.currency()))) {
             throw new ClientException("无权设置会务金额");
         }

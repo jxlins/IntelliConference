@@ -10,6 +10,9 @@ export interface ProgressRow {
   marks:Partial<Record<Kind,{confirmed:boolean; revision:number; evidence?:string|null}>>
 }
 export interface Progress {
+  batches:{version:number; source:string; actor:string; time:string; total:number; accepted:number; pending:number
+    changes:{number:string; previous?:string; decision:string}[]; receipt?:string; signedBy?:string; signedAt?:string}[]
+  canSign:boolean; canWithdraw:boolean
   owner:boolean; editable:boolean; publication:'ENABLED'|'DISABLED'|'UNKNOWN'; rows:ProgressRow[]
 }
 export const gapNames = {

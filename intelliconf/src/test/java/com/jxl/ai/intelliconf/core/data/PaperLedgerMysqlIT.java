@@ -27,6 +27,7 @@ class PaperLedgerMysqlIT {
                 + "/ledger_test?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
         for (String name : List.of("conferences", "conf_contact_pool", "conf_member", "conf_paper", "conf_paper",
                 "conf_paper_milestone","conf_paper_milestone","conf_workflow_profile","conf_program","conf_registration",
+                "conf_result_batch","conf_result_batch","conf_operation",
                 "conf_tool_run", "conf_tool_run")) {
             new ResourceDatabasePopulator(new ClassPathResource("database/" + name + ".sql")).execute(source);
         }
@@ -70,6 +71,28 @@ class PaperLedgerMysqlIT {
         assertEquals("received",progress.view(1L,"43").rows().get(0).marks().get("FINAL").evidence());
         assertThrows(ClientException.class, () -> progress.record(1L,"43",
                 new PaperProgress.Update("1","FINAL",false,"late",1)));
+        var results = new ResultBatches(db,members,new Operations(db,members));
+        var withdrawal = new ResultBatches.Withdraw(1,"1","author request");
+        assertThrows(ClientException.class, () -> results.withdraw(1L,"42",withdrawal));
+        assertThrows(ClientException.class, () -> ledger.importRows(2L,"42",List.of(first),true,"old",0));
+        // Simulate an existing conference after the additive upgrade.
+        db.update("DELETE FROM conf_result_batch WHERE conference_id=2");
+        results.sign(2L,"42",new ResultBatches.Sign(0,"old-list","verified baseline"));
+        assertTrue(ResultBatches.signed(db,2L));
+        assertFalse(ResultBatches.signed(db,1L));
+        var extra = new PaperLedger.Paper("2","Talk","ACCEPTED",first.authors());
+        ledger.importRows(2L,"42",List.of(extra),true,"external-02",1);
+        assertFalse(ResultBatches.signed(db,2L));
+        assertEquals("external-02",progress.view(2L,"42").batches().get(0).source());
+        assertThrows(ClientException.class, () -> results.sign(2L,"42",new ResultBatches.Sign(2,"old-list","reused")));
+        db.update("""
+                INSERT INTO conf_program(conference_id,slot_no,title,room,speaker,chair,paper_no,starts_at,ends_at,
+                    audience,outcome,presented_by,memo,revision,changed_by)
+                VALUES(2,'T','Talk','Hall','a@example.org','b@example.org','2',NOW(),NOW(),'','PRESENTED','a@example.org','ok',1,'42')
+                """);
+        results.withdraw(2L,"42",new ResultBatches.Withdraw(2,"2","author request"));
+        assertEquals("PRESENTED",progress.view(2L,"42").rows().get(1).slots().get(0).outcome());
+        assertEquals("ACCEPTED",ledger.list(1L,"42").get(0).decision());
 
         var registry = mock(ToolRegistry.class);
         org.mockito.Mockito.when(registry.owner(1L)).thenReturn(true);

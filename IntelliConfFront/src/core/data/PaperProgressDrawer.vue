@@ -12,6 +12,22 @@ const editing = ref<Kind>()
 const evidence = ref('')
 const busy = ref(false)
 const error = ref('')
+const reason = ref('')
+const confirmNumber = ref('')
+const withdrawalError = ref('')
+async function withdraw() {
+  const number = props.row.paper.number
+  if (busy.value || confirmNumber.value !== number || !reason.value.trim()) return
+  busy.value = true
+  withdrawalError.value = ''
+  try {
+    await http.post(props.api+'/withdraw',{number,version:props.view.batches?.[0]?.version ?? 0,reason:reason.value.trim()})
+    ElMessage.success('撤稿已登记，请重新签收名单并核对场次变更和费用')
+    emit('saved')
+  } catch (e:any) {
+    withdrawalError.value = e.response?.data?.message || e.message || '撤稿失败，请刷新核对'
+  } finally { busy.value = false }
+}
 function edit(kind:Kind) {
   editing.value = kind
   evidence.value = ''
@@ -42,7 +58,8 @@ async function save(kind:Kind) {
     <article class="progress-detail">
       <h2>{{ row.paper.number }} · {{ row.paper.title }}</h2>
       <p>署名顺序 · {{ row.paper.authors.join('、') || '缺少本会作者' }}</p>
-      <section>
+      <p v-if="row.paper.decision === 'WITHDRAWN'">本稿已撤回，不再计入注册与出版缺口。既有报告和出版记录仅供核对。</p>
+      <section v-else>
         <h3>作者注册</h3>
         <p>{{ row.covered ? '已有有效注册' : '尚无有效注册' }}</p>
         <p v-for="entry in row.registrations" :key="entry.email">
@@ -61,13 +78,13 @@ async function save(kind:Kind) {
       <section>
         <h3>出版材料与交付</h3>
         <p v-if="view.publication !== 'ENABLED'">{{ view.publication === 'UNKNOWN' ? '未配置办会方案' : '当前方案未启用论文出版' }}，仅展示历史记录。</p>
-        <p v-else-if="view.editable">请按实际收件或交付情况登记，仅填写凭据编号。更正时保留历史版本。</p>
+        <p v-else-if="view.editable && row.paper.decision === 'ACCEPTED'">请按实际收件或交付情况登记，仅填写凭据编号。更正时保留历史版本。</p>
         <template v-for="kind in kinds" :key="kind">
-          <div v-if="view.publication === 'ENABLED' || row.marks[kind]" class="mark">
+          <div v-if="(view.publication === 'ENABLED' && row.paper.decision === 'ACCEPTED') || row.marks[kind]" class="mark">
             <div class="line">
               <strong>{{ items[kind] }}</strong>
               <span>{{ row.marks[kind]?.confirmed ? '已确认' : '待确认' }}</span>
-              <el-button v-if="view.editable" :disabled="busy" text type="primary" @click="edit(kind)">
+              <el-button v-if="view.editable && row.paper.decision === 'ACCEPTED'" :disabled="busy" text type="primary" @click="edit(kind)">
                 {{ row.marks[kind]?.confirmed ? '撤回确认' : '登记' + items[kind] }}
               </el-button>
             </div>
@@ -81,6 +98,19 @@ async function save(kind:Kind) {
           </div>
         </template>
       </section>
+      <details v-if="view.canWithdraw && row.paper.decision === 'ACCEPTED'" class="withdraw">
+        <summary>办理录用后撤稿</summary>
+        <p>撤稿后无法在此恢复。将解除本稿的注册关联、取消未执行的场次并要求重新签收全会名单。不会自动退款或发信。</p>
+        <p v-if="row.slots.length">请到议程页核对场次变更并通知相关人员。已登记的实际报告将保留。</p>
+        <p v-if="row.marks.DELIVERY?.confirmed">本稿已有出版交付记录，请另行联系出版方更正。</p>
+        <form @submit.prevent="withdraw">
+          <el-input v-model="reason" maxlength="180" placeholder="撤稿依据（对论文台账读者可见）" :disabled="busy" />
+          <el-input v-model="confirmNumber" placeholder="再次输入本稿编号确认" :disabled="busy" />
+          <p v-if="withdrawalError" role="alert">{{ withdrawalError }}</p>
+          <el-button type="danger" native-type="submit" :loading="busy"
+            :disabled="confirmNumber !== row.paper.number || !reason.trim()">确认撤稿</el-button>
+        </form>
+      </details>
     </article>
   </el-drawer>
 </template>
@@ -96,4 +126,6 @@ section { border-top:1px solid #dce5ef; margin-top:16px; padding-top:16px }
 .line button { margin-left:auto; min-height:40px }
 form .el-input { margin-bottom:10px }
 [role=alert] { color:#a33619 }
+.withdraw { border-top:1px solid #ead6cf; margin-top:20px; padding:14px 0 }
+.withdraw summary { color:#a33619; cursor:pointer; font-weight:600 }
 </style>
