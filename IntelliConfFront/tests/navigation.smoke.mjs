@@ -211,6 +211,10 @@ async function exercise() {
   await wait(() => get('.task-row')?.innerText.includes('审核嘉宾名单'), 'task review shortcut')
   get('.work-views .el-radio-button:first-child').click()
   await wait(() => button('去审核') && get('.choices .review').getAttribute('aria-pressed') === 'true', 'personal filter preserved')
+  frame.src = '/dashboard?confId=A&resumeTask=3'
+  await wait(() => get('.missing-papers')?.innerText.includes('P1、P2'), 'registration check shows only missing numbers')
+  await click('重新检查')
+  await wait(() => !get('.missing-papers') && get('.system-check')?.innerText.includes('均有有效注册'), 'refresh after registration')
   frame.src = '/dashboard?confId=ARCHIVE'
   await wait(() => get('.overview')?.innerText.includes('已归档'), 'archive')
   if (get('.personal') || button('办会方案') || button('指派') || get('.attention')) throw Error('archive controls')
@@ -233,6 +237,7 @@ let failLogin = true
 let failTasks = true
 let mismatch = true
 let failReview = true
+let missingRegistrations = true
 let field
 let lifecycle
 let pending
@@ -263,11 +268,19 @@ const server = createServer((req, res) => {
     if (lifecycle(req,res,path)) return
     const fixture = businessFixture(path) || toolFixture(path)
     if (fixture) return res.end(JSON.stringify({code:'0',data:fixture}))
+    if (path.endsWith('/1/tasks/3/system-check')) {
+      const data = { canComplete:!missingRegistrations, missingPaperNumbers:missingRegistrations ? ['P1','P2'] : [],
+        message:missingRegistrations ? '尚有两篇缺少有效注册' : '每篇录用稿均有有效注册' }
+      missingRegistrations = false
+      return res.end(JSON.stringify({code:'0',data}))
+    }
     const detail = path.match(/^\/api\/conferences\/(\d+)\/tasks\/(\d+)$/)
     if (detail) {
       const id = Number(detail[2])
       const conferenceId = mismatch ? '999' : detail[1]
       mismatch = false
+      if (id===3) return res.end(JSON.stringify({code:'0',data:{...tasks[2],conferenceId,
+        taskCode:'TRACK_AUTHOR_REGISTRATION',completionType:'SYSTEM_CHECK',taskName:'核对作者注册'}}))
       return res.end(JSON.stringify({code:'0',data:{...tasks[id-1],conferenceId,
         taskCode:'CHECK',completionType:'MANUAL_CONFIRM',requiresSubmission:true,
         canReview:id===2,reviewVersion:2,completionDesc:id===2?'已核实名单':'',
@@ -352,6 +365,7 @@ try {
     failTasks = true
     mismatch = true
     failReview = true
+    missingRegistrations = true
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [

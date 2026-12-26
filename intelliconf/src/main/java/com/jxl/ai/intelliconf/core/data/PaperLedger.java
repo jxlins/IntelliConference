@@ -35,6 +35,10 @@ public class PaperLedger {
         }
         Paper previous = existing.get(paper.number());
         if (previous == null) return "新增";
+        if ("PENDING".equals(previous.decision()) && Set.of("ACCEPTED","REJECTED","WITHDRAWN").contains(paper.decision())
+                && previous.title().equals(paper.title()) && previous.authors().equals(paper.authors())) {
+            return "补录决议";
+        }
         return previous.equals(paper) ? "已存在" : "同编号内容冲突";
     }
 
@@ -84,12 +88,20 @@ public class PaperLedger {
                 .map(p -> new Change(p, seen.add(p.number()) ? classify(p, existing, contacts) : "批次内编号重复"))
                 .toList();
         if (!confirm) return changes;
-        if (changes.stream().anyMatch(c -> !Set.of("新增", "已存在").contains(c.status()))) {
+        if (changes.stream().anyMatch(c -> !Set.of("新增", "已存在", "补录决议").contains(c.status()))) {
             throw new ClientException("导入存在冲突，请重新预览并修正");
         }
         for (Change change : changes) {
-            if (!"新增".equals(change.status())) continue;
             Paper p = change.paper();
+            if ("补录决议".equals(change.status())) {
+                int updated = db.update("""
+                        UPDATE conf_paper SET decision=?,imported_by=?
+                        WHERE conference_id=? AND paper_no=? AND decision='PENDING'
+                        """,p.decision(),actor,id,p.number());
+                if (updated != 1) throw new ClientException("决议已变更，请重新预览");
+                continue;
+            }
+            if (!"新增".equals(change.status())) continue;
             db.update("INSERT INTO conf_paper (conference_id,paper_no,title,decision,imported_by) VALUES (?,?,?,?,?)",
                     id, p.number(), p.title(), p.decision(), actor);
             for (int i = 0; i < p.authors().size(); i++) {

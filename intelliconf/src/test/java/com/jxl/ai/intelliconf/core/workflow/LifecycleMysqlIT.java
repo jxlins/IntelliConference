@@ -640,6 +640,7 @@ class LifecycleMysqlIT {
         var firstPlan = new PlanService.Profile(0,online);
         var web = planner.preview(2,"1",firstPlan);
         assertEquals(5,web.stages().size());
+        assertTrue(web.handoffs().isEmpty());
         assertTrue(web.items().stream().noneMatch(i -> i.code().contains("HOTEL") || i.code().contains("VENUE")
                 || i.code().contains("PAYMENT") || i.code().contains("REVIEW") || i.code().contains("SPONSOR")));
         assertThrows(ClientException.class, () -> planner.apply(1,"1",firstPlan));
@@ -704,6 +705,8 @@ class LifecycleMysqlIT {
                 java.util.Set.of("papers","publication","paid","early","sponsor","tracks","hotel","mail"),dates));
         var mixed = planner.preview(2,"1",hybrid);
         assertEquals(7,mixed.stages().size());
+        assertEquals(3,mixed.handoffs().size());
+        assertTrue(mixed.missingRoles().contains("REGISTRATION_CHAIR"));
         assertEquals("2027-05-10T10:00:00Z",mixed.items().stream().filter(i -> i.code().equals("COLLECT_CAMERA_READY_PAPERS"))
                 .findFirst().orElseThrow().end().toInstant().toString());
         assertFalse(mixed.items().stream().anyMatch(i -> i.code().equals("SEND_REVIEW_INVITATIONS")));
@@ -711,17 +714,72 @@ class LifecycleMysqlIT {
         db.update("INSERT INTO conf_contact_pool(id,owner_org_id,name,email) VALUES(101,1,'Demo','demo@example.org')");
         db.update("INSERT INTO conf_member(conf_id,contact_id,role) VALUES(2,101,'AUTHOR')");
         var papers = new PaperLedger(db, members);
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name,member_name)
+                SELECT 2,51,role_code,role_name,committee_type,committee_name,'Demo Registrar'
+                FROM conf_committee_role_def WHERE role_code='REGISTRATION_CHAIR'
+                """);
+        db.update("UPDATE conf_task SET planned_start_time='2024-01-01' WHERE conference_id=2 AND stage_code IN ('REVIEW','REGISTRATION')");
+        java.util.function.Function<String,Long> taskIdFor = code -> db.queryForObject(
+                "SELECT id FROM conf_task WHERE conference_id=2 AND task_code=?",Long.class,code);
+        var imported = taskIdFor.apply("IMPORT_EXTERNAL_RESULTS");
+        var ack = taskIdFor.apply("ACK_RESULTS");
+        var tracking = taskIdFor.apply("TRACK_AUTHOR_REGISTRATION");
+        var assignHandoff = new TaskAssignReqDTO();
+        for (var pair : java.util.Map.of(imported,4L,ack,2L,tracking,51L).entrySet()) {
+            assignHandoff.setAssigneeUserId(pair.getValue());
+            service.assignTask(2L,pair.getKey(),"1",assignHandoff);
+        }
+        var handoffCmd = new TaskCompleteReqDTO();
+        handoffCmd.setCompletionDesc("verified");
+        service.completeTask(2L,taskIdFor.apply("HANDOVER_BATCH"),"1",handoffCmd);
+        login("4");
+        assertTrue(service.getTaskDetail(2L,imported,"4").getTaskDesc().contains("下一步负责人"));
+        assertThrows(ClientException.class, () -> service.completeTask(2L,imported,"4",handoffCmd));
+        assertNotNull(registrations.resultIssue(2));
         var authors = List.of("demo@example.org");
         var results = List.of(new PaperLedger.Paper("P1","Example","ACCEPTED",authors),
                 new PaperLedger.Paper("P2","Example","ACCEPTED",authors),
                 new PaperLedger.Paper("P3","Example","WITHDRAWN",authors));
         login("3");
         assertThrows(ClientException.class, () -> papers.importRows(2L,"3",results,true));
-        login("1");
-        papers.importRows(2L,"1",results,false);
+        login("4");
+        papers.importRows(2L,"4",results,false);
         assertTrue(registrations.gaps(2).isEmpty());
-        papers.importRows(2L,"1",results,true);
-        papers.importRows(2L,"1",results,true);
+        papers.importRows(2L,"4",List.of(results.get(2)),true);
+        assertTrue(registrations.coverage(2).zeroAccepted());
+        var pendingPaper = new PaperLedger.Paper("P1","Example","PENDING",authors);
+        papers.importRows(2L,"4",List.of(pendingPaper),true);
+        assertThrows(ClientException.class, () -> service.completeTask(2L,imported,"4",handoffCmd));
+        assertEquals("补录决议",papers.importRows(2L,"4",results,false).get(0).status());
+        assertNotNull(registrations.resultIssue(2));
+        var mismatchPaper = new PaperLedger.Paper("P1","Different","ACCEPTED",authors);
+        assertThrows(ClientException.class, () -> papers.importRows(2L,"4",List.of(mismatchPaper),true));
+        papers.importRows(2L,"4",results,true);
+        papers.importRows(2L,"4",results,true);
+        service.completeTask(2L,imported,"4",handoffCmd);
+        login("2");
+        assertTrue(service.getTaskDetail(2L,ack,"2").getTaskDesc().contains("Demo Registrar"));
+        assertThrows(ClientException.class, () -> service.completeTask(2L,ack,"2",handoffCmd));
+        var receipt = new com.jxl.ai.intelliconf.core.data.Operations.Entry("RESULT","R1","Results",
+                "CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"verified",0);
+        records.save(2L,"2",receipt);
+        assertThrows(ClientException.class, () -> records.save(2L,"2",receipt));
+        login("51");
+        assertFalse(service.getTaskSystemCheck(2L,tracking,"51").getCanComplete());
+        assertTrue(service.getTaskSystemCheck(2L,tracking,"51").getMissingPaperNumbers().isEmpty());
+        login("2");
+        service.completeTask(2L,ack,"2",handoffCmd);
+        assertThrows(ClientException.class, () -> service.completeTask(2L,ack,"2",handoffCmd));
+        login("51");
+        assertEquals(List.of("P1","P2"),service.getTaskSystemCheck(2L,tracking,"51").getMissingPaperNumbers());
+        assertThrows(ClientException.class, () -> service.getTaskSystemCheck(1L,tracking,"51"));
+        assertThrows(ClientException.class, () -> registrations.ledger(2,"51"));
+        db.update("UPDATE conf_member_role SET member_status='INACTIVE' WHERE conference_id=2 AND user_id=51");
+        assertThrows(ClientException.class, () -> service.getTaskSystemCheck(2L,tracking,"51"));
+        login("1");
+        assertTrue(planner.preview(2,"1",hybrid).handoffs().stream().anyMatch(h -> h.status().equals("需改派")));
+        db.update("UPDATE conf_member_role SET member_status='ACTIVE' WHERE conference_id=2 AND user_id=51");
         assertEquals(results,papers.list(2L,"1"));
         assertTrue(registrations.gaps(1).isEmpty());
         var expectedGaps = List.of(new RegistrationService.Gap("P1","Example",authors),
@@ -735,9 +793,13 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> registrations.save(2,"3",paid));
         login("1");
         registrations.save(2,"1",paid);
+        login("51");
+        assertThrows(ClientException.class, () -> registrations.save(2,"51",paid));
+        assertTrue(service.getTaskSystemCheck(2L,tracking,"51").getCanComplete());
+        login("1");
         assertThrows(ClientException.class, () -> registrations.save(2,"1",paid));
         assertTrue(registrations.reminders(2).isEmpty());
-        assertNull(registrations.coverageIssue(2));
+        assertNull(registrations.coverage(2).issue());
         // Current import contract rejects a changed decision, even after registration.
         var withdrawal = List.of(new PaperLedger.Paper("P1","Example","WITHDRAWN",authors));
         assertThrows(ClientException.class, () -> papers.importRows(2L,"1",withdrawal,true));
@@ -761,7 +823,14 @@ class LifecycleMysqlIT {
         assertEquals(2,registrations.ledger(2,"1").rows().size());
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
         planner.apply(2,"1",new PlanService.Profile(2,online));
-        assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
+        // Switching back keeps the three completed review steps as history.
+        assertEquals(List.of("ACK_RESULTS","HANDOVER_BATCH","IMPORT_EXTERNAL_RESULTS"),db.queryForList("""
+                SELECT task_code FROM conf_task WHERE conference_id=2 AND stage_code='REVIEW'
+                AND task_status='COMPLETED' ORDER BY task_code
+                """,String.class));
+        assertEquals(web.items().size(),db.queryForObject("""
+                SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status NOT IN ('CANCELLED','COMPLETED')
+                """,Integer.class));
         db.update("UPDATE conferences SET conference_start_date='2024-01-01',conference_end_date='2024-01-03' WHERE id=2");
         var ten = java.time.LocalDateTime.parse("2024-01-02T10:00");
         var a = new com.jxl.ai.intelliconf.core.data.ProgramService.Slot("S1","Talk","A","a@example.org",

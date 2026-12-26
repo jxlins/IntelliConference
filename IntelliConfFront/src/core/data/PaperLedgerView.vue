@@ -25,8 +25,8 @@ const preview = ref<Change[]>([])
 const canImport = ref(false)
 const busy = ref(false)
 const problem = ref('')
-const ready = computed(() => preview.value.some(c => c.status === '新增') &&
-  preview.value.every(c => ['新增', '已存在'].includes(c.status)))
+const ready = computed(() => preview.value.some(c => ['新增', '补录决议'].includes(c.status)) &&
+  preview.value.every(c => ['新增', '已存在', '补录决议'].includes(c.status)))
 const decisions: Record<string, string> = { PENDING: '待决议', ACCEPTED: '录用', REJECTED: '拒稿', WITHDRAWN: '撤稿' }
 
 function rows(): Paper[] {
@@ -97,7 +97,7 @@ watch(shortName, () => {
     <details v-if="canImport" class="import-panel" :open="!!text">
       <summary>从电子表格导入论文</summary>
       <p>每篇一行，不含表头。按编号、标题、状态、作者邮箱的顺序复制四列。同稿作者按署名顺序用分号分隔，邮箱须已加入本会议。</p>
-      <p>状态可填 PENDING、ACCEPTED、REJECTED 或 WITHDRAWN。已有编号如有变更，整批暂停写入。</p>
+      <p>状态可填 PENDING、ACCEPTED、REJECTED 或 WITHDRAWN。仅待决议稿可补录最终结果，标题和作者顺序须保持一致。其他变更会暂停整批导入。</p>
       <el-input v-model="text" type="textarea" :rows="4" :disabled="busy"
         placeholder="A-01    Example Paper    ACCEPTED    a@example.org;b@example.org" @input="preview = []" />
       <div class="actions">
@@ -108,6 +108,7 @@ watch(shortName, () => {
       <el-table v-if="preview.length" :data="preview" max-height="330">
         <el-table-column prop="paper.number" label="编号" width="120" />
         <el-table-column prop="paper.title" label="标题" />
+        <el-table-column label="导入状态"><template #default="{ row }">{{ decisions[row.paper.decision] }}</template></el-table-column>
         <el-table-column prop="status" label="核对结果" />
       </el-table>
     </details>

@@ -67,12 +67,23 @@ public class RegistrationService {
                 .map(email -> ContactDTO.builder().name("Author").email(email).build()).toList();
     }
 
-    public String coverageIssue(long id) {
-        if (db.queryForObject("SELECT COUNT(*) FROM conf_paper WHERE conference_id=? AND decision='ACCEPTED'",Integer.class,id)==0) {
-            return "尚未导入录用论文";
-        }
-        int count=gaps(id).size();
-        return count==0 ? null : "尚有 " + count + " 篇录用稿缺少有效注册";
+    public String resultIssue(long id) {
+        return db.queryForObject("""
+                SELECT CASE WHEN COUNT(*)=0 THEN '请先由程序主席导入本会论文结果'
+                    WHEN SUM(decision='PENDING')>0 THEN '仍有未决稿，请先核对外部评审结果'
+                    ELSE NULL END FROM conf_paper WHERE conference_id=?
+                """,String.class,id);
+    }
+
+    public record Coverage(String issue, List<String> missing, boolean zeroAccepted) {}
+
+    public Coverage coverage(long id) {
+        String issue = resultIssue(id);
+        if (issue != null) return new Coverage(issue,List.of(),false);
+        var missing = gaps(id).stream().map(Gap::number).toList();
+        boolean zero = db.queryForObject("SELECT COUNT(*) FROM conf_paper WHERE conference_id=? AND decision='ACCEPTED'",Integer.class,id)==0;
+        return new Coverage(missing.isEmpty() ? null : "尚有 " + missing.size() + " 篇录用稿缺少有效注册",
+                missing,zero);
     }
 
     @Transactional(readOnly=true)

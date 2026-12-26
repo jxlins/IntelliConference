@@ -15,6 +15,16 @@ public final class OrganizerPlan {
     public record Item(Long template, String stage, String code, String name, String description, String role,
                        String type, String completion, int review, int core, int order, Date start, Date end) {}
     public record Excluded(String code, String name, String reason) {}
+    public static final List<String> RESULT_FLOW = List.of("IMPORT_EXTERNAL_RESULTS","ACK_RESULTS","TRACK_AUTHOR_REGISTRATION");
+
+    public static String instructions(String code, String fallback) {
+        return switch (code) {
+            case "IMPORT_EXTERNAL_RESULTS" -> "程序主席在论文台账导入全部结果，核对未决稿后完成任务，交会议秘书签收。";
+            case "ACK_RESULTS" -> "会议秘书核对论文台账，在会务台账确认外部结果交接回执，完成签收后交注册主席。";
+            case "TRACK_AUTHOR_REGISTRATION" -> "注册主席检查缺口稿号，联系组织者登记或更正注册，再重新检查。";
+            default -> fallback;
+        };
+    }
 
     final Settings settings;
     final Map<String,Date> dates = new HashMap<>();
@@ -148,13 +158,13 @@ public final class OrganizerPlan {
             b=StageRules.clamp(b,w.start(),w.end());
             if (!a.before(b)) { a=w.start(); b=w.end(); }
         }
-        items.add(new Item(t.id(),t.stage(),t.code(),name,name+"，记录结果及例外",t.role(),t.type(),
+        items.add(new Item(t.id(),t.stage(),t.code(),name,instructions(t.code(),name+"，记录结果及例外"),t.role(),t.type(),
                 t.completion(),t.review(),t.core(),t.order(),a,b));
     }
 
     private void add(String stage,String code,String title,String role) {
         Window w = stages.get(stage);
-        items.add(new Item(null,stage,code,title,title+"，填写负责人核对结果",role,"MANUAL","MANUAL_CONFIRM",
+        items.add(new Item(null,stage,code,title,instructions(code,title+"，填写负责人核对结果"),role,"MANUAL","MANUAL_CONFIRM",
                 0,1,1000+items.size(),w.start(),w.end()));
     }
 

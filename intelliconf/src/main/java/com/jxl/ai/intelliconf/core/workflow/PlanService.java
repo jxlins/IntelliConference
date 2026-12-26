@@ -22,9 +22,11 @@ public class PlanService {
     private final ObjectMapper json;
 
     public record Profile(int revision, OrganizerPlan.Settings settings) {}
+    public record Handoff(String code,String description,String status,String assignee) {}
     public record Preview(Collection<OrganizerPlan.Window> stages, List<OrganizerPlan.Item> items,
                           List<OrganizerPlan.Excluded> skipped, List<String> warnings,
-                          List<String> removed, List<String> missingRoles, int added, int retained) {}
+                          List<String> removed, List<String> missingRoles, int added, int retained,
+                          List<Handoff> handoffs) {}
 
     private void access(long id, String actor, boolean lock) {
         var state = db.queryForList("SELECT COALESCE(current_state,'') FROM conferences WHERE id=? AND del_flag=0"
@@ -68,14 +70,34 @@ public class PlanService {
         var removed = db.queryForList("""
                 SELECT task_code,task_name FROM conf_task WHERE conference_id=? AND task_status NOT IN ('COMPLETED','CANCELLED')
                 """,id).stream().filter(row -> !codes.contains(row.get("task_code"))).map(row -> row.get("task_name").toString()).toList();
-        var roles = db.queryForList("""
-                SELECT DISTINCT r.role_code FROM conf_member_role r JOIN conf_committee_role_def d ON d.role_code=r.role_code
+        Map<String,Set<Long>> candidates = new HashMap<>();
+        db.query("""
+                SELECT r.role_code,r.user_id FROM conf_member_role r JOIN conf_committee_role_def d ON d.role_code=r.role_code
                 WHERE r.conference_id=? AND r.member_status='ACTIVE' AND d.status=1 AND d.can_assign_task=1
-                """,String.class,id);
+                AND r.user_id IS NOT NULL
+                """,rs -> { candidates.computeIfAbsent(rs.getString(1), k -> new HashSet<>()).add(rs.getLong(2)); },id);
         var missing = plan.items.stream().map(OrganizerPlan.Item::role).filter(Objects::nonNull)
-                .distinct().filter(role -> !roles.contains(role)).toList();
+                .distinct().filter(role -> !candidates.containsKey(role)).toList();
+        var handoffs = new ArrayList<Handoff>();
+        for (String code : OrganizerPlan.RESULT_FLOW) {
+            var item = plan.items.stream().filter(i -> code.equals(i.code())).findFirst().orElse(null);
+            if (item == null) continue;
+            var eligible = candidates.getOrDefault(item.role(),Set.of());
+            var current = db.query("""
+                    SELECT task_status,principal_user_id,principal_name FROM conf_task
+                    WHERE conference_id=? AND task_code=?
+                    """,(rs,n) -> {
+                Long lead = rs.getObject(2,Long.class);
+                String state = "COMPLETED".equals(rs.getString(1)) ? "已完成"
+                        : lead != null ? (eligible.contains(lead) ? "已指派" : "需改派")
+                        : eligible.isEmpty() ? "岗位空缺" : "待指派";
+                return new Handoff(code,item.description(),state,rs.getString(3));
+            },id,code);
+            handoffs.add(current.isEmpty() ? new Handoff(code,item.description(),
+                    eligible.isEmpty() ? "岗位空缺" : "待指派",null) : current.get(0));
+        }
         int retained = (int) active.stream().filter(codes::contains).count();
-        return new Preview(plan.stages.values(),plan.items,plan.skipped,plan.warnings,removed,missing,codes.size()-retained,retained);
+        return new Preview(plan.stages.values(),plan.items,plan.skipped,plan.warnings,removed,missing,codes.size()-retained,retained,handoffs);
     }
 
     @Transactional

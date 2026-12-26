@@ -123,6 +123,7 @@ interface TaskAssigneeCandidate {
 }
 
 interface TaskSystemCheck {
+  missingPaperNumbers?: string[]
   taskCode: string
   checkType: string
   evidenceRequired?: boolean
@@ -548,12 +549,24 @@ async function loadTaskAttachments() {
   taskAttachments.value = response.data.data || []
 }
 
+let checkRequest = 0
 async function loadTaskSystemCheck() {
   if (!conferenceInfo.value?.id || !activeTask.value?.taskId || activeTask.value.completionType !== 'SYSTEM_CHECK') return
   const request = detailRequest
+  const check = ++checkRequest
+  taskSystemCheck.value = null
   const response = await http.get(`/api/conferences/${conferenceInfo.value.id}/tasks/${activeTask.value.taskId}/system-check`)
-  if (request !== detailRequest) return
+  if (request !== detailRequest || check !== checkRequest) return
   taskSystemCheck.value = response.data.data || null
+}
+
+async function retrySystemCheck() {
+  const request = detailRequest
+  try {
+    await loadTaskSystemCheck()
+  } catch (error) {
+    if (request === detailRequest) ElMessage.error(error instanceof Error ? error.message : '检查失败，请重试')
+  }
 }
 
 async function loadAssigneeCandidates() {
@@ -723,7 +736,7 @@ async function assignCurrentTask() {
 const reviewComment = ref('')
 const recordTypes: Record<string,string> = {
   PLAN_BUDGET:'BUDGET', VENUE_CONTRACT:'VENUE', CONFIRM_KEYNOTE_SPEAKERS:'GUEST',
-  SPONSOR_AGREEMENT:'SPONSOR', IMPORT_EXTERNAL_RESULTS:'RESULT', CLOSE_CONFERENCE_PROJECT:'DELIVERY',
+  SPONSOR_AGREEMENT:'SPONSOR', ACK_RESULTS:'RESULT', CLOSE_CONFERENCE_PROJECT:'DELIVERY',
   SETTLE_CONFERENCE_FINANCES:'EXPENSE', FOLLOW_UP_SPONSORS:'SPONSOR', CONFIRM_VENUE_AND_ROOMS:'VENUE',
 }
 const pendingReview = computed(() => activeTask.value?.taskStatus === 'PENDING_REVIEW')
@@ -1136,10 +1149,13 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <div id="task-checks" v-if="activeTask.completionType === 'SYSTEM_CHECK'" class="drawer-block">
             <div class="block-head">
               <h3>系统完成条件</h3>
-              <el-button text type="primary" @click="loadTaskSystemCheck">重新检查</el-button>
+              <el-button text type="primary" @click="retrySystemCheck">重新检查</el-button>
             </div>
             <div v-if="taskSystemCheck" class="system-check">
               <p>{{ taskSystemCheck.message }}</p>
+              <p v-if="taskSystemCheck.missingPaperNumbers?.length" class="missing-papers">
+                待核对稿号（{{ taskSystemCheck.missingPaperNumbers.length }}） {{ taskSystemCheck.missingPaperNumbers.join('、') }}
+              </p>
               <div v-if="taskSystemCheck.requiredRoleCount != null" class="drawer-grid">
                 <span>必需角色：{{ taskSystemCheck.requiredRoleCount }}</span>
                 <span>已就位角色：{{ taskSystemCheck.acceptedRequiredRoleCount }}</span>
@@ -1182,6 +1198,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           <el-button v-if="canAssignFromList && activeTask.principalUserId && activeTask.principalUserId !== conferenceInfo?.currentUserId
             && ['NOT_STARTED','IN_PROGRESS','REJECTED'].includes(activeTask.taskStatus || '')"
             type="primary" plain :loading="reminding" @click="remindLead">站内催办负责人</el-button>
+          <el-button v-if="conferenceInfo?.dataAccess?.paperRead && ['IMPORT_EXTERNAL_RESULTS','ACK_RESULTS'].includes(activeTask.taskCode)"
+            type="primary" plain @click="router.push(conferenceLocation('PaperLedger',confId,{fromTask:activeTask.taskId}))">核对论文结果</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.operations.includes(recordTypes[activeTask.taskCode] ?? '')" type="primary" plain
             @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
             核对会务台账
@@ -1453,6 +1471,7 @@ h2 { margin:0; font-size:17px; font-weight:700; }
   margin-top: 8px;
 }
 
+.missing-papers { max-height:12rem; overflow:auto; overflow-wrap:anywhere }
 .system-check p {
   margin: 0;
   color: #475569;

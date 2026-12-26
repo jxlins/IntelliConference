@@ -27,6 +27,8 @@ public class TaskSystemCheckRespDTO {
 
     private String message;
 
+    private List<String> missingPaperNumbers;
+
     @Data
     @Builder
     public static class MissingRequiredRoleRespDTO {

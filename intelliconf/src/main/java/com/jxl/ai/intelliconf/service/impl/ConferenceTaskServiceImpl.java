@@ -44,6 +44,7 @@ import com.jxl.ai.intelliconf.dto.resp.TaskAssigneeCandidateRespDTO;
 import com.jxl.ai.intelliconf.dto.resp.TaskCompleteRespDTO;
 import com.jxl.ai.intelliconf.dto.resp.TaskActionLogRespDTO;
 import com.jxl.ai.intelliconf.dto.resp.TaskSystemCheckRespDTO;
+import com.jxl.ai.intelliconf.core.workflow.OrganizerPlan;
 import com.jxl.ai.intelliconf.enums.ConferenceRole;
 import com.jxl.ai.intelliconf.service.ConferencePermissionService;
 import com.jxl.ai.intelliconf.service.ConferenceMemberRoleService;
@@ -180,6 +181,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         var blocked = conferenceTaskMapper.blockedTaskIds(conferenceId);
         var completed = rows.stream().filter(row -> "COMPLETED".equals(row.getTaskStatus()))
                 .map(ConferenceTaskRespDTO::getTaskCode).collect(Collectors.toSet());
+        boolean awaitingResults = rows.stream().anyMatch(row -> "ACK_RESULTS".equals(row.getTaskCode())
+                && !Set.of("COMPLETED","CANCELLED").contains(row.getTaskStatus()));
         for (var row : visible) {
             boolean assigned = actor.equals(row.getPrincipalUserId());
             if ("PENDING_REVIEW".equals(row.getTaskStatus())) {
@@ -191,7 +194,8 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 }
             } else if (assigned && assignableStatus(row.getTaskStatus())) {
                 String previous = TaskGate.prerequisite(row.getTaskCode());
-                boolean waiting = blocked.contains(row.getTaskId()) || (previous != null && !completed.contains(previous));
+                boolean waiting = blocked.contains(row.getTaskId()) || (previous != null && !completed.contains(previous))
+                        || (awaitingResults && "TRACK_AUTHOR_REGISTRATION".equals(row.getTaskCode()));
                 row.setPersonalState(waiting ? "WAIT_DEPENDENCY" : "ASSIGNED");
             }
         }
@@ -234,6 +238,24 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             requireConferenceTaskViewPermission(conferenceId, currentUserId);
             validateGeneratedTaskViewPermission(conferenceId, generatedTask, currentUserId);
             var detail = toGeneratedTaskResp(generatedTask);
+            String code = generatedTask.getTaskCode();
+            if (OrganizerPlan.RESULT_FLOW.contains(code) && taskGate.usesLedger(conferenceId)) {
+                String guidance = OrganizerPlan.instructions(code,detail.getTaskDesc());
+                int next = OrganizerPlan.RESULT_FLOW.indexOf(code) + 1;
+                if (next < OrganizerPlan.RESULT_FLOW.size()) {
+                    var target = conferenceTaskMapper.selectOne(Wrappers.lambdaQuery(ConfTaskDO.class)
+                            .eq(ConfTaskDO::getConferenceId,conferenceId)
+                            .eq(ConfTaskDO::getTaskCode,OrganizerPlan.RESULT_FLOW.get(next)));
+                    String lead = "待指派，请联系组织者";
+                    if (target != null && target.getPrincipalUserId()!=null
+                            && eligibleAssignees(target,null).stream()
+                            .anyMatch(m -> target.getPrincipalUserId().equals(m.getUserId()))) {
+                        lead = StringUtils.hasText(target.getPrincipalName()) ? target.getPrincipalName() : "已指派";
+                    }
+                    guidance += "\n下一步负责人：" + lead;
+                }
+                detail.setTaskDesc(guidance);
+            }
             detail.setCanProvideEvidence(EvidenceCheck.chairCheck(generatedTask)
                     && memberRoleService.canManageStaff(conferenceId,currentUserId));
             detail.setReviewVersion(reviews.revision(conferenceId,taskInstanceId));
@@ -563,6 +585,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                                                       TaskCompleteReqDTO command) {
         requireConferenceTaskViewPermission(conferenceId, currentUserId);
         validateGeneratedTaskCompletionPermission(conferenceId, task, currentUserId);
+        requireHandoffRole(task,currentUserId);
         validateGeneratedTaskStatus(task);
         taskGate.check(task, new Date());
         if (TaskGate.sendsMail(task)) throw new ClientException("发送任务由邮件计划按实际发送结果完成");
@@ -1072,11 +1095,30 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 : ConferenceTaskConstant.COMPLETION_TYPE_MANUAL_CONFIRM;
     }
 
+    private void requireHandoffRole(ConfTaskDO task,String actor) {
+        if (!OrganizerPlan.RESULT_FLOW.contains(task.getTaskCode())
+                || !taskGate.usesLedger(task.getConferenceId())) return;
+        var roles = memberRoleService.getRoleCodes(task.getConferenceId(),actor);
+        if (!roles.contains("ORGANIZER") && !roles.contains(task.getPrincipalRole())) {
+            throw new ClientException("交接岗位已变更，请联系组织者重新指派");
+        }
+    }
+
     private TaskSystemCheckRespDTO buildSystemCheckResp(ConfTaskDO task, String currentUserId) {
         if ("TRACK_AUTHOR_REGISTRATION".equals(task.getTaskCode()) && taskGate.usesLedger(task.getConferenceId())) {
-            String issue=taskGate.coverageIssue(task.getConferenceId());
+            if (memberRoleService.canManageStaff(task.getConferenceId(),currentUserId)
+                    && !memberRoleService.isOrganizer(task.getConferenceId(),currentUserId)
+                    && !memberRoleService.hasRole(task.getConferenceId(),currentUserId,"REGISTRATION_CHAIR")) {
+                return TaskSystemCheckRespDTO.builder().taskCode(task.getTaskCode()).checkType("SYSTEM_CHECK")
+                        .canComplete(false).message("请指派有效的注册主席核对稿号，或由组织者办理").build();
+            }
+            requireHandoffRole(task,currentUserId);
+            var coverage=taskGate.coverage(task.getConferenceId());
+            String issue=coverage.issue();
             return TaskSystemCheckRespDTO.builder().taskCode(task.getTaskCode()).checkType("SYSTEM_CHECK")
-                    .message(issue==null ? "每篇录用稿均有有效注册" : issue).canComplete(issue==null).build();
+                    .missingPaperNumbers(coverage.missing())
+                    .message(issue!=null ? issue : coverage.zeroAccepted() ? "已签收，本批零录用，无需作者注册" : "每篇录用稿均有有效注册")
+                    .canComplete(issue==null).build();
         }
         if (!ConferenceTaskConstant.TASK_CODE_CONFIRM_CONFERENCE_COMMITTEE.equals(task.getTaskCode())) {
             Long conferenceId = task.getConferenceId();

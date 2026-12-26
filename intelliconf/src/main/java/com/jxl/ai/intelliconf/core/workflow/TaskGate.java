@@ -2,6 +2,7 @@ package com.jxl.ai.intelliconf.core.workflow;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
+import com.jxl.ai.intelliconf.core.data.RegistrationService.Coverage;
 import com.jxl.ai.intelliconf.dao.entity.ConfTaskDO;
 import com.jxl.ai.intelliconf.dao.entity.ConferenceMailAccountDO;
 import com.jxl.ai.intelliconf.dao.mapper.ConfTaskMapper;
@@ -16,7 +17,14 @@ import java.util.*;
 public class TaskGate {
     private final com.jxl.ai.intelliconf.core.data.RegistrationService registrations;
     private final ConfTaskMapper tasks;
-    public String coverageIssue(Long id) { return registrations.coverageIssue(id); }
+    public Coverage coverage(Long id) {
+        if (tasks.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
+                .eq(ConfTaskDO::getConferenceId,id).eq(ConfTaskDO::getTaskCode,"ACK_RESULTS")
+                .eq(ConfTaskDO::getTaskStatus,"COMPLETED")) == 0 || tasks.unresolvedRecords(id,"RESULT") > 0) {
+            return new Coverage("请先由会议秘书确认外部结果回执并完成名单签收",List.of(),false);
+        }
+        return registrations.coverage(id);
+    }
     public boolean usesLedger(Long id) { return registrations.configured(id); }
 
     private final ConferenceMailAccountMapper accounts;
@@ -24,7 +32,7 @@ public class TaskGate {
     // Only hard prerequisites belong here. Stages may overlap.
     private static final Map<String,String> RECORDS = Map.of(
             "PLAN_BUDGET","BUDGET","VENUE_CONTRACT","VENUE","CONFIRM_KEYNOTE_SPEAKERS","GUEST",
-            "SPONSOR_AGREEMENT","SPONSOR","IMPORT_EXTERNAL_RESULTS","RESULT","CLOSE_CONFERENCE_PROJECT","DELIVERY");
+            "SPONSOR_AGREEMENT","SPONSOR","ACK_RESULTS","RESULT","CLOSE_CONFERENCE_PROJECT","DELIVERY");
 
     private static final Map<String, String> PREVIOUS = Map.ofEntries(
             Map.entry("IMPORT_EXTERNAL_RESULTS","HANDOVER_BATCH"),
@@ -62,8 +70,12 @@ public class TaskGate {
         if (task.getId() != null && tasks.outstandingDependencies(task.getConferenceId(), task.getId()) > 0) {
             throw new ClientException("仍有必需前置任务未完成，或等待期尚未结束");
         }
+        if (Set.of("IMPORT_EXTERNAL_RESULTS","ACK_RESULTS").contains(task.getTaskCode())) {
+            String issue=registrations.resultIssue(task.getConferenceId());
+            if (issue!=null) throw new ClientException(issue);
+        }
         if ("TRACK_AUTHOR_REGISTRATION".equals(task.getTaskCode()) && usesLedger(task.getConferenceId())) {
-            String issue=coverageIssue(task.getConferenceId());
+            String issue=coverage(task.getConferenceId()).issue();
             if (issue!=null) throw new ClientException(issue);
         }
         if (Set.of("PUBLISH_FINAL_PROGRAM","ACTUAL_PRESENTATIONS","CHECK_PROGRAM_CONFLICTS",
@@ -74,6 +86,7 @@ public class TaskGate {
         }
         String kind = RECORDS.get(task.getTaskCode());
         if (kind != null && tasks.unresolvedRecords(task.getConferenceId(),kind)>0) {
+            if ("RESULT".equals(kind)) throw new ClientException("请由会议秘书或组织者在会务台账确认外部结果回执，并处理所有待办交接");
             throw new ClientException("请先由组织者在会务台账确认对应记录，且不得有待办项");
         }
         String previous = prerequisite(task.getTaskCode());

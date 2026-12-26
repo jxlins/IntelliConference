@@ -9,6 +9,7 @@ import { getConferenceId, conferenceLocation } from '../router/navigation'
 interface WindowRow { code: string; name: string; start: string; end: string }
 interface Item extends WindowRow { stage: string; role: string; completion: string; review: number }
 interface Preview {
+  handoffs?: { code:string; description:string; status:string; assignee?:string }[]
   stages: WindowRow[]; items: Item[]; skipped: { code: string; name: string; reason: string }[]
   warnings: string[]; removed: string[]; missingRoles: string[]; added: number; retained: number
 }
@@ -285,6 +286,17 @@ async function apply() {
         <p>新增或恢复 {{ plan.added }} 项 · 沿用 {{ plan.retained }} 项 · 取消 {{ plan.removed.length }} 项</p>
         <el-alert v-if="plan.missingRoles.length" type="warning" :closable="false"
           :title="'尚无可指派成员：'+plan.missingRoles.map(r=>roles[r] || r).join('、')" />
+        <template v-if="plan.handoffs?.length">
+          <h3>录用结果与注册交接</h3>
+          <ol class="handoffs">
+            <li v-for="step in plan.handoffs" :key="step.code">
+              <el-tag :type="['岗位空缺','需改派'].includes(step.status) ? 'warning' : 'info'">{{ step.status }}</el-tag>
+              <strong v-if="step.assignee">{{ step.assignee }}</strong>
+              {{ step.description }}
+            </li>
+          </ol>
+          <p>应用方案后，在工作台指派负责人。岗位空缺时，先邀请相应成员加入会议。</p>
+        </template>
         <details v-if="plan.warnings.length" open><summary>日期提示（{{ plan.warnings.length }}）</summary><p v-for="msg in plan.warnings" :key="msg">{{ msg }}</p></details>
         <details v-if="plan.removed.length" open><summary>将取消的未完成任务</summary><p>{{ plan.removed.join('、') }}</p></details>
         <details><summary>未启用模板（{{ plan.skipped.length }}）</summary>
@@ -333,6 +345,9 @@ summary { cursor:pointer; margin:10px 0; }
 label { display:grid; gap:8px; font-size:14px; }
 .stages button { padding:14px; text-align:left; background:#f4f8fb; border:1px solid #dbe6ef; border-radius:8px; cursor:pointer; color:#18364e; font-weight:600; }
 .stages small { display:block; font-weight:400; margin-top:6px; }
+.handoffs { padding-left:22px; font-size:14px; line-height:1.8; overflow-wrap:anywhere }
+.handoffs li { margin:8px 0 }
+.handoffs strong,.handoffs .el-tag { margin-right:6px }
 .stages button[aria-pressed=true] { background:#164968; color:white; }
 section > .el-button { margin-top:18px; }
 @media(max-width:560px){header,section{padding:15px}.grid,.features,.stages{grid-template-columns:1fr}}
