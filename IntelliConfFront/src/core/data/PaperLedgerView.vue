@@ -9,7 +9,8 @@ import http from '../../utils/http'
 import { resolveConference } from '../conference'
 import { getConferenceId } from '../../router/navigation'
 
-interface Paper { number: string; title: string; decision: string; authors: string[] }
+import PaperProgressDrawer from './PaperProgressDrawer.vue'
+import { gapNames, gaps, type Gap, type Paper, type Progress, type ProgressRow } from './paperProgress'
 interface Change { paper: Paper; status: string }
 const route = useRoute()
 const compact = useCompactTable()
@@ -17,9 +18,22 @@ const state = ref('')
 const shortName = computed(() => getConferenceId(route.query))
 const search = ref('')
 const archivedPage = ref(false)
-const papers = ref<Paper[]>([])
+const progress = ref<Progress>()
+const api = ref('')
+const selected = ref<ProgressRow>()
+const gap = ref<Gap | ''>('')
+const papers = computed(() => {
+  const view = progress.value
+  return view ? view.rows.map(row => ({...row.paper, detail:row, missing:gaps(row,view.publication)})) : []
+})
 const filtered = computed(() => papers.value.filter(row => (!state.value || row.decision === state.value)
-  && matches(search.value,row.number,row.title,...row.authors)))
+  && (!gap.value || row.missing.includes(gap.value))
+  && matches(search.value,row.number,row.title,...row.authors,...row.detail.slots.flatMap(s=>[s.speaker,s.presenter,s.number]))))
+const counts = computed(() => {
+  const result = new Map<Gap,number>()
+  for (const row of papers.value) for (const key of row.missing) result.set(key,(result.get(key) || 0)+1)
+  return result
+})
 const text = ref('')
 const preview = ref<Change[]>([])
 const canImport = ref(false)
@@ -46,7 +60,8 @@ let latest = 0
 async function request(action: 'list' | 'preview' | 'confirm') {
   const id = ++latest
   const key = shortName.value
-  if (action === 'list') { papers.value = []; preview.value = []; canImport.value = false }
+  if (action === 'list') { progress.value = undefined; preview.value = []; canImport.value = false }
+  selected.value = undefined
   busy.value = true
   problem.value = ''
   try {
@@ -68,13 +83,15 @@ async function request(action: 'list' | 'preview' | 'confirm') {
       preview.value = []
       ElMessage.success('导入成功')
     }
-    const { data } = await http.get(url)
+    const { data } = await http.get(url + '/progress')
     if (id !== latest) return
     if (data.code !== '0') throw new Error(data.message || '无法获取论文')
-    papers.value = data.data
+    api.value = url
+    progress.value = data.data
+    if (gap.value && !counts.value.has(gap.value)) gap.value = ''
   } catch (e: any) {
     if (id === latest) {
-      if (action === 'list' || !canImport.value) papers.value = []
+      progress.value = undefined
       preview.value = []
       problem.value = e.response?.data?.message || e.message || '请求失败'
     }
@@ -84,7 +101,8 @@ async function request(action: 'list' | 'preview' | 'confirm') {
 }
 watch(shortName, () => {
   canImport.value = false
-  papers.value = []
+  progress.value = undefined
+  search.value = state.value = gap.value = ''
   text.value = ''
   preview.value = []
   void request('list')
@@ -93,7 +111,7 @@ watch(shortName, () => {
 
 <template>
   <main class="business-page ledger">
-    <BusinessHeader title="论文与作者" hint="查找稿件并核对作者署名顺序" :busy="busy" :error="problem" :archived="archivedPage" @refresh="request('list')" />
+    <BusinessHeader title="论文与作者" hint="按稿号核对注册、报告与出版进度" :busy="busy" :error="problem" :archived="archivedPage" @refresh="request('list')" />
     <details v-if="canImport" class="import-panel" :open="!!text">
       <summary>从电子表格导入论文</summary>
       <p>每篇一行，不含表头。按编号、标题、状态、作者邮箱的顺序复制四列。同稿作者按署名顺序用分号分隔，邮箱须已加入本会议。</p>
@@ -112,11 +130,18 @@ watch(shortName, () => {
         <el-table-column prop="status" label="核对结果" />
       </el-table>
     </details>
-    <RecordFilters v-if="!problem || papers.length" v-model="search" v-model:state="state" :options="decisions"
-      placeholder="论文编号、标题或作者邮箱" :count="filtered.length" :total="papers.length" />
+    <div v-if="counts.size" class="gap-list" aria-label="本会录用稿缺口">
+      <strong>全会录用稿</strong>
+      <button v-for="[key,count] in counts" :key="key" type="button" :aria-pressed="gap === key"
+        @click="gap = gap === key ? '' : key; state = ''">{{ gapNames[key] }} {{ count }}</button>
+    </div>
+    <RecordFilters v-if="!problem || papers.length" v-model="search" v-model:state="state" :options="decisions" @reset="gap = ''"
+      placeholder="稿号、标题、作者或报告人" :count="filtered.length" :total="papers.length" />
     <el-table v-if="!problem || papers.length" :data="filtered" stripe :empty-text="papers.length ? '没有匹配的论文，请调整筛选' : '暂无论文'">
       <el-table-column v-if="compact" label="稿件与署名" min-width="140">
-            <template #default="{row}"><div class="compact-row"><strong>{{ row.number }} · {{ row.title }}</strong><span>{{ decisions[row.decision] }}</span><span>{{ row.authors.join('、') }}</span></div></template>
+            <template #default="{row}"><div class="compact-row"><strong>{{ row.number }} · {{ row.title }}</strong><span>{{ decisions[row.decision] }}</span><span>{{ row.authors.join('、') }}</span>
+              <el-button v-if="row.decision === 'ACCEPTED'" link type="primary" @click="selected = row.detail">逐稿进度（{{ row.missing.length }} 项待核对）</el-button>
+            </div></template>
           </el-table-column>
           <template v-else>
             <el-table-column prop="number" label="编号" width="120" />
@@ -125,8 +150,16 @@ watch(shortName, () => {
         <el-table-column label="作者邮箱（按署名排序）" min-width="220">
           <template #default="{ row }">{{ row.authors.join('、') }}</template>
         </el-table-column>
+        <el-table-column label="逐稿进度" width="150">
+          <template #default="{ row }">
+            <el-button v-if="row.decision === 'ACCEPTED'" link type="primary" @click="selected = row.detail">{{ row.missing.length }} 项待核对 ›</el-button>
+            <span v-else>—</span>
+          </template>
+        </el-table-column>
           </template>
           </el-table>
+    <PaperProgressDrawer v-if="selected && progress" :row="selected" :view="progress" :api="api"
+      @close="selected = undefined" @saved="request('list')" />
   </main>
 </template>
 
@@ -136,4 +169,7 @@ h1 { font-size: 26px; }
 summary { cursor:pointer; color:#087568; font-weight:600 }
 p { color: #52667c; line-height: 1.65; font-size: 14px; }
 .actions { margin: 16px 0; }
+.gap-list { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:16px; font-size:14px }
+.gap-list button { padding:10px 12px; color:#25506a; background:white; border:1px solid #ccdae4; border-radius:8px; cursor:pointer }
+.gap-list button[aria-pressed=true] { background:#087568; color:white; border-color:#087568 }
 </style>

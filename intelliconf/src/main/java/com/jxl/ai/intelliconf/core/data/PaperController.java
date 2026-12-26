@@ -16,6 +16,18 @@ import java.util.List;
 @RequestMapping("/api/conferences/{conferenceId}/papers")
 public class PaperController {
     private final PaperLedger ledger;
+    private final PaperProgress progress;
+
+    @GetMapping("/progress")
+    public Result<PaperProgress.View> progress(@PathVariable Long conferenceId) {
+        return Results.success(progress.view(conferenceId, UserContext.getUserId()));
+    }
+
+    @PostMapping("/progress")
+    public Result<Void> record(@PathVariable Long conferenceId, @Valid @RequestBody PaperProgress.Update update) {
+        progress.record(conferenceId, UserContext.getUserId(), update);
+        return Results.success();
+    }
     public record Batch(@NotEmpty @Size(max=500) List<@NotNull @Valid Paper> rows) {}
 
     @GetMapping

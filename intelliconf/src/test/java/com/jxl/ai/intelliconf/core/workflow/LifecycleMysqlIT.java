@@ -2,6 +2,7 @@ package com.jxl.ai.intelliconf.core.workflow;
 
 import cn.hutool.core.bean.BeanUtil;
 import com.jxl.ai.intelliconf.core.data.PaperLedger;
+import com.jxl.ai.intelliconf.core.data.PaperProgress;
 import com.jxl.ai.intelliconf.core.data.ProgramService;
 import com.jxl.ai.intelliconf.core.data.RegistrationService;
 import com.jxl.ai.intelliconf.core.data.ShiftService;
@@ -785,6 +786,36 @@ class LifecycleMysqlIT {
         var expectedGaps = List.of(new RegistrationService.Gap("P1","Example",authors),
                 new RegistrationService.Gap("P2","Example",authors));
         assertEquals(expectedGaps, registrations.gaps(2));
+        var progress = new PaperProgress(db,members,papers);
+        assertThrows(ClientException.class, () -> progress.view(2L,"51"));
+        var initial = progress.view(2L,"1");
+        assertTrue(initial.editable());
+        assertFalse(initial.rows().get(0).covered());
+        assertTrue(initial.rows().get(0).slots().isEmpty());
+        var manuscript = new PaperProgress.Update("P1","FINAL",true,"external-001",0);
+        assertThrows(ClientException.class, () -> progress.record(1L,"1",manuscript));
+        assertThrows(ClientException.class, () -> progress.record(2L,"4",manuscript));
+        assertThrows(ClientException.class, () -> progress.record(2L,"1",new PaperProgress.Update("P3","FINAL",true,"withdrawn",0)));
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 2,52,role_code,role_name,committee_type,committee_name FROM conf_committee_role_def
+                WHERE role_code='PUBLICATION_CHAIR'
+                """);
+        login("52");
+        progress.record(2L,"52",manuscript);
+        assertThrows(ClientException.class, () -> progress.record(2L,"52",manuscript));
+        assertThrows(ClientException.class, () -> progress.record(2L,"52",new PaperProgress.Update("P1","RIGHTS",true," ",0)));
+        assertEquals("external-001",progress.view(2L,"52").rows().get(0).marks().get("FINAL").evidence());
+        progress.record(2L,"52",new PaperProgress.Update("P1","FINAL",false,"wrong version",1));
+        assertFalse(progress.view(2L,"52").rows().get(0).marks().get("FINAL").confirmed());
+        progress.record(2L,"52",new PaperProgress.Update("P1","FINAL",true,"corrected",2));
+        progress.record(2L,"52",new PaperProgress.Update("P1","RIGHTS",true,"signed",0));
+        progress.record(2L,"52",new PaperProgress.Update("P1","DELIVERY",true,"receipt-001",0));
+        assertEquals(5,db.queryForObject("SELECT COUNT(*) FROM conf_paper_milestone WHERE conference_id=2 AND paper_no='P1'",Integer.class));
+        assertThrows(ClientException.class, () -> progress.view(1L,"52"));
+        db.update("UPDATE conf_member_role SET member_status='INACTIVE' WHERE conference_id=2 AND user_id=52");
+        assertThrows(ClientException.class, () -> progress.view(2L,"52"));
+        login("1");
         assertEquals(1, registrations.reminders(2).size());
         var paid = new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration("demo@example.org","Demo",
                 "PAID","USD",java.math.BigDecimal.TEN,"receipt",List.of("P1","P2"),0,null);
@@ -813,11 +844,22 @@ class LifecycleMysqlIT {
         assertTrue(rejected.getMessage().contains("已录用论文编号"));
         registrations.checkIn(2,"1",paid.email());
         assertEquals(authors,program.get(2L,"1").attendance());
+        var registered = progress.view(2L,"1").rows();
+        assertTrue(registered.get(0).covered());
+        assertTrue(registered.get(1).registrations().get(0).checkedIn());
+        assertTrue(registered.get(1).marks().isEmpty());
+        login("4");
+        var restricted = progress.view(2L,"4");
+        assertFalse(restricted.editable());
+        assertTrue(restricted.rows().get(0).registrations().isEmpty());
+        assertNull(restricted.rows().get(0).marks().get("FINAL").evidence());
+        login("1");
         assertThrows(ClientException.class, () -> registrations.checkIn(2,"1",paid.email()));
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 paid.email(),"Demo","REFUNDED","USD",paid.amount(),"refund",paid.papers(),2,null));
         assertEquals(expectedGaps,registrations.gaps(2));
         assertTrue(program.get(2L,"1").attendance().isEmpty());
+        assertFalse(progress.view(2L,"1").rows().get(0).covered());
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 "guest@example.org","Guest","WAIVED","USD",java.math.BigDecimal.ZERO,"approved",List.of(),0,null));
         assertEquals(2,registrations.ledger(2,"1").rows().size());
@@ -859,6 +901,11 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> program.save(2L,"1",moved));
         var agenda=program.get(2L,"1");
         assertEquals("other@example.org",agenda.slots().get(0).presenter());
+        var afterSwitch = progress.view(2L,"1");
+        assertFalse(afterSwitch.editable());
+        assertEquals("other@example.org",afterSwitch.rows().get(0).slots().get(0).presenter());
+        assertEquals(3,afterSwitch.rows().get(0).marks().get("FINAL").revision());
+        assertTrue(afterSwitch.rows().get(1).slots().isEmpty());
         assertEquals(4,agenda.changes().get(0).recipients().size());
         assertEquals(0,tasks.incompleteProgram(2L,true));
         service.waiveTask(2L,optional,"1","not required");
@@ -900,6 +947,8 @@ class LifecycleMysqlIT {
             }
         }
         assertEquals("ARCHIVED",conference.selectById(2L).getCurrentState());
+        assertFalse(progress.view(2L,"1").editable());
+        assertThrows(ClientException.class, () -> progress.record(2L,"1",new PaperProgress.Update("P1","FINAL",false,"closed",3)));
         verifyShifts(members);
         assertEquals(5,db.queryForObject("SELECT COUNT(*) FROM conf_stage WHERE conference_id=2 AND stage_status='COMPLETED'",Integer.class));
         assertThrows(ClientException.class, () -> planner.apply(2,"1",new PlanService.Profile(4,past)));

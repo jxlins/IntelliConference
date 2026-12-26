@@ -25,7 +25,9 @@ class PaperLedgerMysqlIT {
     void importsIntoEmptyIsolatedSchema() {
         var source = new DriverManagerDataSource("jdbc:mysql://127.0.0.1:" + System.getenv("INTELLICONF_TEST_PORT")
                 + "/ledger_test?useSSL=false&allowPublicKeyRetrieval=true", "root", "");
-        for (String name : List.of("conferences", "conf_contact_pool", "conf_member", "conf_paper", "conf_paper", "conf_tool_run", "conf_tool_run")) {
+        for (String name : List.of("conferences", "conf_contact_pool", "conf_member", "conf_paper", "conf_paper",
+                "conf_paper_milestone","conf_paper_milestone","conf_workflow_profile","conf_program","conf_registration",
+                "conf_tool_run", "conf_tool_run")) {
             new ResourceDatabasePopulator(new ClassPathResource("database/" + name + ".sql")).execute(source);
         }
         var db = new JdbcTemplate(source);
@@ -51,6 +53,23 @@ class PaperLedgerMysqlIT {
         assertThrows(ClientException.class, () -> ledger.importRows(1L,"43",List.of(first),false));
         assertThrows(ClientException.class, () -> ledger.importRows(1L,"43",List.of(first),true));
         assertEquals(List.of(other), ledger.list(2L,"42"));
+
+        var progress = new PaperProgress(db,members,ledger);
+        var mark = new PaperProgress.Update("1","FINAL",true,"received",0);
+        assertEquals("UNKNOWN",progress.view(1L,"43").publication());
+        assertThrows(ClientException.class, () -> progress.record(1L,"43",mark));
+        db.update("""
+                INSERT INTO conf_workflow_profile(conference_id,revision,settings,changed_by)
+                VALUES(1,1,'{"features":["papers","publication"]}','42')
+                """);
+        progress.record(1L,"43",mark);
+        assertTrue(progress.view(2L,"42").rows().get(0).marks().isEmpty());
+        assertThrows(ClientException.class, () -> progress.record(2L,"43",mark));
+        db.update("UPDATE conferences SET current_state='ARCHIVED' WHERE id=1");
+        assertFalse(progress.view(1L,"43").editable());
+        assertEquals("received",progress.view(1L,"43").rows().get(0).marks().get("FINAL").evidence());
+        assertThrows(ClientException.class, () -> progress.record(1L,"43",
+                new PaperProgress.Update("1","FINAL",false,"late",1)));
 
         var registry = mock(ToolRegistry.class);
         org.mockito.Mockito.when(registry.owner(1L)).thenReturn(true);

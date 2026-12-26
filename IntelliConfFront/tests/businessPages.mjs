@@ -16,6 +16,24 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
     await wait(() => get('.record-filters [role=status]')?.innerText.includes('显示 0 /'),page+' filter')
     await click('重置筛选')
     await wait(() => get('.business-page')?.innerText.includes(record),page+' reset')
+    if (page === 'papers') {
+      await click('缺终稿 1')
+      await wait(() => get('.gap-list [aria-pressed=true]'), 'paper gap selection')
+      input('.record-filters input','actual@example.invalid')
+      await wait(() => get('.record-filters [role=status]')?.innerText.includes('1 / 1'),'actual presenter search')
+      get('.el-table .el-button').click()
+      await wait(() => get('.progress-detail')?.innerText.includes('代讲') && button('登记终稿'),'paper details')
+      await click('登记终稿')
+      await wait(() => button('保存记录')?.disabled,'missing reference')
+      input('.progress-detail input','test-receipt')
+      await wait(() => !button('保存记录')?.disabled,'receipt entered')
+      await click('保存记录')
+      await wait(() => !get('.progress-detail') && get('.el-table .el-button') && !button('缺终稿 1'),'refresh paper progress')
+      get('.el-table .el-button').click()
+      await wait(() => get('.progress-detail')?.innerText.includes('test-receipt') && button('撤回确认'),'saved paper reference')
+      get('.el-drawer__close-btn').click()
+      await wait(() => !get('.progress-detail'),'close paper details')
+    }
     if (page === 'program') {
       input('.record-filters input','P-01 主持人')
       await wait(() => get('.record-filters [role=status]')?.innerText.includes('1 / 2'),'program multi-keyword')
@@ -54,6 +72,11 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
 
 export function businessFixture(path) {
   const person = {name:'测试参会者',email:'demo@example.invalid',papers:['P-01'],amount:0,currency:'CNY',state:'FREE',role:'AUTHOR'}
+  if (path.endsWith('/papers/progress')) return {owner:true,editable:true,publication:'ENABLED',rows:[{
+    paper:{number:'P-01',title:'模拟论文',authors:[person.email],decision:'ACCEPTED'},covered:true,
+    registrations:[{email:person.email,state:'FREE',checkedIn:true}],marks:{},
+    slots:[{number:'S1',room:'A',speaker:person.email,outcome:'SUBSTITUTE',presenter:'actual@example.invalid'}],
+  }]}
   const role = {roleDefId:1,roleCode:'PROGRAM_CHAIR',roleName:'程序委员会主席',committeeName:'程序委员会',isRequired:1}
   if (path.endsWith('/program')) return {
     zone:'Asia/Shanghai', attendance:[],changes:[],slots:['主题报告','圆桌讨论'].map((title,i)=>({

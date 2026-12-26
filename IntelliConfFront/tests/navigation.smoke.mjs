@@ -238,6 +238,7 @@ let failTasks = true
 let mismatch = true
 let failReview = true
 let missingRegistrations = true
+let paperMark
 let field
 let lifecycle
 let pending
@@ -266,7 +267,20 @@ const server = createServer((req, res) => {
       return res.end(JSON.stringify({code:valid ? '0' : '1',data:null}))
     }
     if (lifecycle(req,res,path)) return
+    if (path === '/api/conferences/1/papers/progress' && req.method === 'POST') {
+      let body = ''
+      req.on('data',chunk => { body += chunk })
+      req.on('end',() => {
+        const update = JSON.parse(body)
+        if (update.number !== 'P-01' || update.kind !== 'FINAL' || !update.confirmed || update.revision !== 0
+          || update.evidence !== 'test-receipt' || paperMark) return res.end(JSON.stringify({code:'1',message:'模拟版本冲突'}))
+        paperMark = {confirmed:true,revision:1,evidence:update.evidence}
+        res.end(JSON.stringify({code:'0',data:null}))
+      })
+      return
+    }
     const fixture = businessFixture(path) || toolFixture(path)
+    if (path === '/api/conferences/1/papers/progress' && paperMark) fixture.rows[0].marks.FINAL = paperMark
     if (fixture) return res.end(JSON.stringify({code:'0',data:fixture}))
     if (path.endsWith('/1/tasks/3/system-check')) {
       const data = { canComplete:!missingRegistrations, missingPaperNumbers:missingRegistrations ? ['P1','P2'] : [],
@@ -366,6 +380,7 @@ try {
     mismatch = true
     failReview = true
     missingRegistrations = true
+    paperMark = undefined
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [
