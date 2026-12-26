@@ -1,6 +1,9 @@
 package com.jxl.ai.intelliconf.core.workflow;
 
 import cn.hutool.core.bean.BeanUtil;
+import com.jxl.ai.intelliconf.core.data.PaperLedger;
+import com.jxl.ai.intelliconf.core.data.ProgramService;
+import com.jxl.ai.intelliconf.core.data.RegistrationService;
 import com.jxl.ai.intelliconf.core.data.ShiftService;
 import com.jxl.ai.intelliconf.core.data.FieldService;
 import com.jxl.ai.intelliconf.core.data.FieldService.Entry;
@@ -707,12 +710,23 @@ class LifecycleMysqlIT {
         planner.apply(2,"1",hybrid);
         db.update("INSERT INTO conf_contact_pool(id,owner_org_id,name,email) VALUES(101,1,'Demo','demo@example.org')");
         db.update("INSERT INTO conf_member(conf_id,contact_id,role) VALUES(2,101,'AUTHOR')");
-        for (String paper : List.of("P1","P2","P3")) {
-            db.update("INSERT INTO conf_paper(conference_id,paper_no,title,decision,imported_by) VALUES(2,?,'Example',?,'1')",
-                    paper,paper.equals("P3") ? "WITHDRAWN" : "ACCEPTED");
-            db.update("INSERT INTO conf_paper_author VALUES(2,?,1,101)",paper);
-        }
-        assertEquals(2, registrations.gaps(2).size());
+        var papers = new PaperLedger(db, members);
+        var authors = List.of("demo@example.org");
+        var results = List.of(new PaperLedger.Paper("P1","Example","ACCEPTED",authors),
+                new PaperLedger.Paper("P2","Example","ACCEPTED",authors),
+                new PaperLedger.Paper("P3","Example","WITHDRAWN",authors));
+        login("3");
+        assertThrows(ClientException.class, () -> papers.importRows(2L,"3",results,true));
+        login("1");
+        papers.importRows(2L,"1",results,false);
+        assertTrue(registrations.gaps(2).isEmpty());
+        papers.importRows(2L,"1",results,true);
+        papers.importRows(2L,"1",results,true);
+        assertEquals(results,papers.list(2L,"1"));
+        assertTrue(registrations.gaps(1).isEmpty());
+        var expectedGaps = List.of(new RegistrationService.Gap("P1","Example",authors),
+                new RegistrationService.Gap("P2","Example",authors));
+        assertEquals(expectedGaps, registrations.gaps(2));
         assertEquals(1, registrations.reminders(2).size());
         var paid = new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration("demo@example.org","Demo",
                 "PAID","USD",java.math.BigDecimal.TEN,"receipt",List.of("P1","P2"),0,null);
@@ -724,18 +738,30 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> registrations.save(2,"1",paid));
         assertTrue(registrations.reminders(2).isEmpty());
         assertNull(registrations.coverageIssue(2));
+        // Current import contract rejects a changed decision, even after registration.
+        var withdrawal = List.of(new PaperLedger.Paper("P1","Example","WITHDRAWN",authors));
+        assertThrows(ClientException.class, () -> papers.importRows(2L,"1",withdrawal,true));
+        assertEquals(results,papers.list(2L,"1"));
+        assertTrue(registrations.gaps(2).isEmpty());
+        var program = new ProgramService(db,members);
+        var sessionStart = java.time.LocalDateTime.parse("2027-06-01T10:00");
+        var withdrawnSlot = new ProgramService.Slot("S3","Talk","A",paid.email(),
+                "chair@example.org","P3",sessionStart,sessionStart.plusMinutes(15),List.of(),"PLANNED","","",0);
+        var rejected = assertThrows(ClientException.class, () -> program.save(2L,"1",withdrawnSlot));
+        assertTrue(rejected.getMessage().contains("已录用论文编号"));
         registrations.checkIn(2,"1",paid.email());
+        assertEquals(authors,program.get(2L,"1").attendance());
         assertThrows(ClientException.class, () -> registrations.checkIn(2,"1",paid.email()));
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 paid.email(),"Demo","REFUNDED","USD",paid.amount(),"refund",paid.papers(),2,null));
-        assertEquals(2,registrations.gaps(2).size());
+        assertEquals(expectedGaps,registrations.gaps(2));
+        assertTrue(program.get(2L,"1").attendance().isEmpty());
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 "guest@example.org","Guest","WAIVED","USD",java.math.BigDecimal.ZERO,"approved",List.of(),0,null));
         assertEquals(2,registrations.ledger(2,"1").rows().size());
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
         planner.apply(2,"1",new PlanService.Profile(2,online));
         assertEquals(web.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
-        var program = new com.jxl.ai.intelliconf.core.data.ProgramService(db,members);
         db.update("UPDATE conferences SET conference_start_date='2024-01-01',conference_end_date='2024-01-03' WHERE id=2");
         var ten = java.time.LocalDateTime.parse("2024-01-02T10:00");
         var a = new com.jxl.ai.intelliconf.core.data.ProgramService.Slot("S1","Talk","A","a@example.org",
