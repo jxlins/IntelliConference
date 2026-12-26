@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { checkBusinessPages, businessFixture } from './businessPages.mjs'
 import { checkToolPages, toolFixture } from './toolPages.mjs'
+import { checkFieldPages, createFieldFixture } from './fieldPages.mjs'
 
 const app = readFileSync('dist/index.html', 'utf8')
 const dateAfter = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
@@ -210,6 +211,7 @@ async function exercise() {
   if (doc().body.innerText.includes('审核嘉宾名单')) throw Error('previous meeting tasks leaked')
   await checkBusinessPages({frame,get,wait,input,button,doc,click})
   await checkToolPages({frame,get,wait,input,button,doc,click})
+  await checkFieldPages({frame,get,wait,input,button,doc,click})
   document.body.textContent = 'PASS'
 }
 
@@ -219,10 +221,12 @@ let failLogin = true
 let failTasks = true
 let mismatch = true
 let failReview = true
+let field
 let pending
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
   const path = url.pathname
+  if (field(req,res,path)) return
   // Keep Chrome's load event pending while Vue finishes real animation frames.
   if (path === '/pending') {
     pending = res
@@ -339,6 +343,7 @@ const server = createServer((req, res) => {
   res.end(`<img hidden src="/pending"><iframe width="${width}" height="810" src="/tools?confId=A&fromTask=42"></iframe>
     <script>${checkBusinessPages}
     ${checkToolPages}
+    ${checkFieldPages}
     (${exercise})().catch(e=>document.body.textContent='FAIL '+e.message).finally(()=>fetch('/finish'))</script>`)
 })
 
@@ -346,6 +351,7 @@ server.listen(0, '127.0.0.1')
 await new Promise(resolve => server.once('listening', resolve))
 try {
   for (const width of [1366, 390]) {
+    field = createFieldFixture()
     failList = true
     failPortal = true
     failLogin = true
@@ -357,7 +363,7 @@ try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [
         '--headless', '--no-first-run', '--disable-background-networking', '--user-data-dir=' + profile,
         '--dump-dom', 'http://127.0.0.1:' + server.address().port + '/run?width=' + width,
-      ], { timeout: 40000, windowsHide: true })
+      ], { timeout: 65000, windowsHide: true })
       assert.match(stdout, /<body>PASS<\/body>/)
       console.log('Navigation passed at', width)
     } finally {

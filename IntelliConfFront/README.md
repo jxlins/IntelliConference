@@ -46,7 +46,7 @@ npm run build
 在本目录完成构建后运行以下 PowerShell 命令。将 CHROME 设为本机 Chrome 的可执行文件路径。浏览器测试使用独立临时配置、回环服务器和模拟接口，不连接业务后端。
 
 ```powershell
-node --test tests/personalWork.test.mjs tests/portal.test.mjs tests/planDates.test.mjs tests/taskRequirements.test.mjs
+node --test tests/personalWork.test.mjs tests/portal.test.mjs tests/planDates.test.mjs tests/taskRequirements.test.mjs tests/shifts.test.mjs
 $env:CHROME = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 node tests/navigation.smoke.mjs
 ```

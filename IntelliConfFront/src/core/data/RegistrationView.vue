@@ -4,7 +4,7 @@ import RecordFilters from './RecordFilters.vue'
 import { matches, useCompactTable } from './listView'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { getConferenceId } from '../../router/navigation'
 import { resolveConferenceId } from '../conference'
 import http from '../workflowHttp'
@@ -31,6 +31,23 @@ const valid = (r:Registration) => ['FREE','WAIVED','PAID'].includes(r.state)
 const gapQuery = ref('')
 const gaps = computed(() => (data.value?.gaps || []).filter(r => matches(gapQuery.value,r.number,r.title,...r.emails)))
 const attendance = ref('')
+const waiting = computed(() => data.value?.rows.filter(row => valid(row) && !row.checkedIn).length || 0)
+const confirming = ref(false)
+function showWaiting() {
+  tab.value = 'people'
+  search.value = state.value = ''
+  attendance.value = 'waiting'
+}
+async function checkIn(row:Registration) {
+  const ledger = data.value
+  if (!ledger || ledger.archived || row.checkedIn || !valid(row) || busy.value || confirming.value) return
+  confirming.value = true
+  try {
+    const ok = await ElMessageBox.confirm(`${row.name} · ${row.email} · ${states[row.state]}`,
+      '核对到场人员 · ' + key, {confirmButtonText:'确认签到',cancelButtonText:'返回名单'}).catch(()=>false)
+    if (ok && ledger === data.value && getConferenceId(route.query) === key && route.name === 'Registration') await save(row.email)
+  } finally { confirming.value = false }
+}
 const filtered = computed(() => (data.value?.rows || []).filter(r =>
   (!state.value || r.state === state.value) && (!attendance.value || (attendance.value === 'in' ? !!r.checkedIn : valid(r) && !r.checkedIn))
   && matches(search.value,r.name,r.email,r.receipt,...r.papers)))
@@ -82,6 +99,7 @@ onMounted(load)
       <section>
         <span>有效报名 <b>{{ data.rows.filter(valid).length }}</b></span>
         <span>已签到 <b>{{ data.rows.filter(r => r.checkedIn).length }}</b></span>
+        <button v-if="!data.archived" class="waiting" @click="showWaiting">待签到 {{ waiting }} 人 →</button>
         <span>未覆盖录用稿 <b>{{ data.gaps.length }}</b></span>
         <span v-for="[currency,amount] in totals" :key="currency">实收 {{ currency }} <b>{{ (amount/100).toFixed(2) }}</b></span>
       </section>
@@ -107,7 +125,7 @@ onMounted(load)
           </template>
           <el-table-column v-if="!data.archived" fixed="right" width="134"><template #default="{row}">
               <el-button link type="primary" @click="edit(row)">编辑</el-button>
-              <el-button link :disabled="!valid(row) || !!row.checkedIn || busy" @click="save(row.email)">{{ checkLabel(row) }}</el-button>
+              <el-button link :disabled="!valid(row) || !!row.checkedIn || busy || confirming" @click="checkIn(row)">{{ checkLabel(row) }}</el-button>
             </template></el-table-column>
           </el-table>
         </el-tab-pane>
@@ -140,4 +158,11 @@ header,section{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-c
 section{padding:22px;background:#143b54;color:white;border-radius:12px}
 b{font-size:22px;margin-left:6px}
 h1{margin:6px 0;font-size:26px}
+.waiting { min-height:44px; background:#ffda91; color:#132b49; font-weight:600; border:0; padding:10px 14px; border-radius:10px; cursor:pointer }
+@media(max-width:760px) {
+  section { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; padding:14px; font-size:14px }
+  section b { font-size:18px }
+  .reg :deep(.el-table .el-button) { min-height:44px }
+  .reg :deep(input) { font-size:16px }
+}
 </style>

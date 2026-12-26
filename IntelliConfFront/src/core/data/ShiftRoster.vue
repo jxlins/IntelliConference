@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { matches } from './listView'
 import http from '../workflowHttp'
 import { positions, states, shiftTime, type Shift } from './shifts'
 
@@ -13,10 +14,17 @@ const rows = ref<Shift[]>([])
 const team = ref('')
 const venue = ref('')
 const history = ref(false)
+const keyword = ref('')
+const onlyActive = ref(false)
+function reset() {
+  keyword.value = team.value = venue.value = ''
+  onlyActive.value = history.value = false
+}
 const blank = () => ({username:'',team:'',position:'VOLUNTEER',venue:'',start:'',end:'',instructions:'',replaces:undefined as number|undefined})
 const form = ref<ReturnType<typeof blank>>()
 const active = (s:Shift) => ['ACTIVE','UPCOMING'].includes(s.state)
-const visible = computed(() => rows.value.filter(r => (history.value || active(r)) &&
+const visible = computed(() => rows.value.filter(r => (onlyActive.value ? r.state==='ACTIVE' : history.value || active(r)) &&
+  matches(keyword.value,r.username,r.venue,r.team,positions[r.position],r.id) &&
   (!team.value || team.value===r.team) && (!venue.value || venue.value===r.venue)))
 async function load() {
   busy.value = true
@@ -46,7 +54,7 @@ async function save() {
   try {
     await http.post(url,entry)
     form.value = undefined
-    team.value = venue.value = ''
+    reset()
     ElMessage.success('排班已保存')
     await load()
   } catch (e:any) { ElMessage.error(e.response?.data?.message || e.message || '排班失败') }
@@ -91,12 +99,15 @@ async function revoke(row:Shift) {
         <div class="bar">
           <el-button v-if="!archived && !problem" type="primary" @click="edit()">新增班次</el-button>
           <el-button @click="load">刷新</el-button>
-          <el-checkbox v-model="history">含已结束和撤销</el-checkbox>
+          <el-checkbox v-model="onlyActive">仅值班中</el-checkbox>
+          <el-checkbox v-model="history" :disabled="onlyActive">含已结束和撤销</el-checkbox>
         </div>
         <div class="grid">
+          <el-input v-model="keyword" clearable placeholder="查找账号、岗位、场地或班次号" />
           <el-select v-model="team" clearable placeholder="全部工作组"><el-option v-for="x in new Set(rows.map(r=>r.team))" :key="x" :value="x" /></el-select>
           <el-select v-model="venue" clearable placeholder="全部会场"><el-option v-for="x in new Set(rows.map(r=>r.venue))" :key="x" :value="x" /></el-select>
         </div>
+        <div v-if="!problem" class="bar"><strong>符合条件 {{ visible.length }} 班</strong><el-button link @click="reset">重置筛选</el-button></div>
         <el-empty v-if="!problem && !visible.length" description="暂无匹配班次" />
         <article v-for="row in visible" :key="row.id">
           <el-tag>{{ states[row.state] }}</el-tag>
@@ -120,4 +131,6 @@ async function revoke(row:Shift) {
 article { border-top:1px solid #d8e3ed; padding:16px 0 }
 p { line-height:1.6; color:#536d85 }
 .note { white-space:pre-wrap; color:#193955 }
+.roster :deep(.el-button), .roster :deep(.el-checkbox) { min-height:44px }
+.roster :deep(input), .roster :deep(textarea) { font-size:16px }
 </style>
