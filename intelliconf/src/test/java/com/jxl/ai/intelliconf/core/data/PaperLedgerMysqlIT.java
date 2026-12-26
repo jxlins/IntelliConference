@@ -28,6 +28,7 @@ class PaperLedgerMysqlIT {
         for (String name : List.of("conferences", "conf_contact_pool", "conf_member", "conf_paper", "conf_paper",
                 "conf_paper_milestone","conf_paper_milestone","conf_workflow_profile","conf_program","conf_registration",
                 "conf_result_batch","conf_result_batch","conf_operation",
+                "conf_paper_exception","conf_paper_exception",
                 "conf_tool_run", "conf_tool_run")) {
             new ResourceDatabasePopulator(new ClassPathResource("database/" + name + ".sql")).execute(source);
         }

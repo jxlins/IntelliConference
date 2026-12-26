@@ -59,6 +59,7 @@ public class RegistrationService {
             String email=rs.getString(3);
             if (email!=null && !email.isBlank()) missing.get(number).emails().add(email.strip().toLowerCase(Locale.ROOT));
         },id);
+        PaperExceptions.approved(db,id,"REGISTRATION").forEach(missing::remove);
         return List.copyOf(missing.values());
     }
 
@@ -69,10 +70,16 @@ public class RegistrationService {
     }
 
     public boolean needsSignature(long id) {
-        return db.queryForObject("""
-                SELECT COUNT(*) FROM conf_workflow_profile WHERE conference_id=?
-                AND JSON_CONTAINS(settings,JSON_QUOTE('papers'),'$.features')
-                """,Integer.class,id)>0 && !ResultBatches.signed(db,id);
+        return feature(id,"papers") && !ResultBatches.signed(db,id);
+    }
+
+    public boolean feature(long id,String feature) { return PaperExceptions.enabled(db,id,feature); }
+    public int batchVersion(long id) { return ResultBatches.version(db,id); }
+    public List<String> pendingExceptions(long id,String kind) {
+        return db.queryForList("""
+                SELECT paper_no FROM conf_paper_exception WHERE conference_id=? AND kind=?
+                AND closed_at IS NULL AND decision='PENDING' ORDER BY paper_no
+                """,String.class,id,kind);
     }
 
     public String resultIssue(long id) {
@@ -84,6 +91,21 @@ public class RegistrationService {
     }
 
     public record Coverage(String issue, List<String> missing, boolean zeroAccepted) {}
+
+    public Coverage materials(long id,String kind) {
+        String issue=resultIssue(id);
+        if (issue!=null) return new Coverage(issue,List.of(),false);
+        var approved=PaperExceptions.approved(db,id,kind);
+        var missing=db.queryForList("""
+                SELECT p.paper_no FROM conf_paper p WHERE p.conference_id=? AND p.decision='ACCEPTED'
+                AND COALESCE((SELECT m.confirmed FROM conf_paper_milestone m
+                    WHERE m.conference_id=p.conference_id AND m.paper_no=p.paper_no AND m.kind=?
+                    ORDER BY m.revision DESC LIMIT 1),0)=0 ORDER BY p.paper_no
+                """,String.class,id,kind).stream().filter(n -> !approved.contains(n)).toList();
+        boolean zero=db.queryForObject("SELECT COUNT(*) FROM conf_paper WHERE conference_id=? AND decision='ACCEPTED'",Integer.class,id)==0;
+        return new Coverage(missing.isEmpty() ? null : "尚有 "+missing.size()+" 篇录用稿缺少"+("FINAL".equals(kind)?"终稿":"版权授权"),
+                missing,zero);
+    }
 
     public Coverage coverage(long id) {
         String issue = resultIssue(id);
@@ -148,7 +170,11 @@ public class RegistrationService {
                 """,r.name(),r.state(),r.currency(),r.amount(),r.receipt(),actor,id,email,r.revision())!=1)
             throw new ClientException("记录已变化，请刷新后重试");
         db.update("DELETE FROM conf_registration_paper WHERE conference_id=? AND email=?",id,email);
-        for (String number:numbers) db.update("INSERT INTO conf_registration_paper(conference_id,email,paper_no) VALUES(?,?,?)",id,email,number);
+        for (String number:numbers) {
+            db.update("INSERT INTO conf_registration_paper(conference_id,email,paper_no) VALUES(?,?,?)",id,email,number);
+            if (Set.of("PAID","WAIVED","FREE").contains(r.state()))
+                PaperExceptions.resolve(db,id,number,"REGISTRATION",actor);
+        }
     }
 
     @Transactional

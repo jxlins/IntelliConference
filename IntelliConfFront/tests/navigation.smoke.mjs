@@ -213,6 +213,7 @@ async function exercise() {
   await wait(() => button('去审核') && get('.choices .review').getAttribute('aria-pressed') === 'true', 'personal filter preserved')
   frame.src = '/dashboard?confId=A&resumeTask=3'
   await wait(() => get('.missing-papers')?.innerText.includes('P1、P2'), 'registration check shows only missing numbers')
+  await wait(() => get('.system-check')?.innerText.includes('例外待审 · P1'), 'registration pending review')
   await click('重新检查')
   await wait(() => !get('.missing-papers') && get('.system-check')?.innerText.includes('均有有效注册'), 'refresh after registration')
   frame.src = '/dashboard?confId=ARCHIVE'
@@ -240,6 +241,7 @@ let failReview = true
 let missingRegistrations = true
 let paperMark
 let receipt, withdrawn
+let rightsApproved
 let field
 let lifecycle
 let pending
@@ -268,6 +270,17 @@ const server = createServer((req, res) => {
       return res.end(JSON.stringify({code:valid ? '0' : '1',data:null}))
     }
     if (lifecycle(req,res,path)) return
+    if (path === '/api/conferences/1/papers/exceptions' && req.method==='POST') {
+      let body=''
+      req.on('data',chunk => { body += chunk })
+      req.on('end',() => {
+        const change=JSON.parse(body)
+        rightsApproved=change.version===1 && change.number==='P-01' && change.kind==='RIGHTS'
+          && change.requestId===7 && change.action==='APPROVE' && change.basis==='approved'
+        res.end(JSON.stringify({code:rightsApproved?'0':'1',data:null}))
+      })
+      return
+    }
     if (['/api/conferences/1/papers/sign','/api/conferences/1/papers/withdraw'].includes(path) && req.method==='POST') {
       let body = ''
       req.on('data',chunk => { body += chunk })
@@ -296,6 +309,9 @@ const server = createServer((req, res) => {
     if (path === '/api/conferences/1/papers/progress' && paperMark) fixture.rows[0].marks.FINAL = paperMark
     if (path === '/api/conferences/1/papers/progress' && receipt) {
       fixture.batches[0].receipt = receipt
+      fixture.exceptionsEnabled = !withdrawn
+      fixture.rows[0].exceptions = [{id:7,kind:'RIGHTS',version:1,applicant:'test',basis:'demo',
+        decision:rightsApproved?'APPROVED':'PENDING',mayReview:true,closeNote:withdrawn?'名单版本已更新':null}]
       if (withdrawn) {
         fixture.rows[0].paper.decision = 'WITHDRAWN'
         fixture.batches.unshift({version:2,accepted:0,total:1,pending:0,changes:[{number:'P-01',previous:'ACCEPTED',decision:'WITHDRAWN'}]})
@@ -304,6 +320,7 @@ const server = createServer((req, res) => {
     if (fixture) return res.end(JSON.stringify({code:'0',data:fixture}))
     if (path.endsWith('/1/tasks/3/system-check')) {
       const data = { canComplete:!missingRegistrations, missingPaperNumbers:missingRegistrations ? ['P1','P2'] : [],
+        resultVersion:1,pendingExceptionNumbers:missingRegistrations ? ['P1'] : [],
         message:missingRegistrations ? '尚有两篇缺少有效注册' : '每篇录用稿均有有效注册' }
       missingRegistrations = false
       return res.end(JSON.stringify({code:'0',data}))
@@ -403,6 +420,7 @@ try {
     paperMark = undefined
     receipt = undefined
     withdrawn = false
+    rightsApproved = false
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [

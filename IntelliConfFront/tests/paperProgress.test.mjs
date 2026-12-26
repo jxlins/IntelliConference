@@ -3,6 +3,13 @@ import assert from 'node:assert/strict'
 import { gaps } from '../src/core/data/paperProgress.ts'
 
 const row = {paper:{decision:'ACCEPTED',authors:['demo@example.invalid']},covered:false,slots:[],marks:{}}
+test('only live approvals remove the matching gap, without creating evidence', () => {
+  const exceptions = [{kind:'REGISTRATION',decision:'APPROVED'},{kind:'FINAL',decision:'PENDING'},
+    {kind:'RIGHTS',decision:'APPROVED',closeNote:'revoked'}]
+  assert.deepEqual(gaps({...row,exceptions},'ENABLED'),['PROGRAM','FINAL','RIGHTS','DELIVERY'])
+  assert.equal(row.covered,false)
+  assert.deepEqual(row.marks,{})
+})
 test('only accepted papers contribute gaps and publication follows the plan', () => {
   for (const decision of ['REJECTED','PENDING','WITHDRAWN']) {
     assert.deepEqual(gaps({...row,paper:{decision}},'ENABLED'),[])

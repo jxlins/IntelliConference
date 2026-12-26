@@ -22,13 +22,15 @@ const archivedPage = ref(false)
 const progress = ref<Progress>()
 const api = ref('')
 const selected = ref<ProgressRow>()
-const gap = ref<Gap | ''>('')
+const gap = ref<Gap | 'PENDING_REVIEW' | ''>('')
 const papers = computed(() => {
   const view = progress.value
-  return view ? view.rows.map(row => ({...row.paper, detail:row, missing:gaps(row,view.publication)})) : []
+  return view ? view.rows.map(row => ({...row.paper, detail:row, missing:gaps(row,view.publication),
+    pending:row.exceptions?.some(e => e.decision==='PENDING' && !e.closeNote)})) : []
 })
+const pendingCount = computed(() => papers.value.filter(row => row.pending).length)
 const filtered = computed(() => papers.value.filter(row => (!state.value || row.decision === state.value)
-  && (!gap.value || row.missing.includes(gap.value))
+  && (gap.value==='PENDING_REVIEW' ? row.pending : !gap.value || row.missing.includes(gap.value))
   && matches(search.value,row.number,row.title,...row.authors,...row.detail.slots.flatMap(s=>[s.speaker,s.presenter,s.number]))))
 const counts = computed(() => {
   const result = new Map<Gap,number>()
@@ -92,7 +94,7 @@ async function request(action: 'list' | 'preview' | 'confirm') {
     if (data.code !== '0') throw new Error(data.message || '无法获取论文')
     api.value = url
     progress.value = data.data
-    if (gap.value && !counts.value.has(gap.value)) gap.value = ''
+    if (gap.value==='PENDING_REVIEW' ? !pendingCount.value : gap.value && !counts.value.has(gap.value)) gap.value = ''
   } catch (e: any) {
     if (id === latest) {
       progress.value = undefined
@@ -137,8 +139,10 @@ watch(shortName, () => {
       </el-table>
     </details>
     <ResultBatches v-if="progress && papers.length" :view="progress" :api="api" :decisions="decisions" @saved="request('list')" />
-    <div v-if="counts.size" class="gap-list" aria-label="本会录用稿缺口">
+    <div v-if="counts.size || pendingCount" class="gap-list" aria-label="本会录用稿缺口">
       <strong>全会录用稿</strong>
+      <button v-if="pendingCount" type="button" :aria-pressed="gap==='PENDING_REVIEW'"
+        @click="gap=gap==='PENDING_REVIEW'?'':'PENDING_REVIEW'; state=''">例外待审 {{ pendingCount }}</button>
       <button v-for="[key,count] in counts" :key="key" type="button" :aria-pressed="gap === key"
         @click="gap = gap === key ? '' : key; state = ''">{{ gapNames[key] }} {{ count }}</button>
     </div>

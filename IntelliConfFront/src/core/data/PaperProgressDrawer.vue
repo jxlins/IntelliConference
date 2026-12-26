@@ -1,11 +1,25 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import http from '../workflowHttp'
-import { items, kinds, type Kind, type Progress, type ProgressRow } from './paperProgress'
+import { items, kinds, exceptionKinds, type ExceptionKind, type Kind, type Progress, type ProgressRow } from './paperProgress'
+import PaperExceptionForm from './PaperExceptionForm.vue'
 
 const props = defineProps<{ row:ProgressRow; view:Progress; api:string }>()
 const emit = defineEmits<{close:[]; saved:[]}>()
+const version = computed(() => props.view.batches?.[0]?.version ?? 0)
+const canChange = computed(() => props.view.exceptionsEnabled && props.row.paper.decision === 'ACCEPTED')
+const available = computed(() => {
+  if (!canChange.value) return []
+  const options:ExceptionKind[] = []
+  if (props.view.owner && !props.row.covered) options.push('REGISTRATION')
+  if (props.view.editable) {
+    if (!props.row.marks.FINAL?.confirmed) options.push('FINAL')
+    if (!props.row.marks.RIGHTS?.confirmed) options.push('RIGHTS')
+  }
+  return options.filter(kind => !props.row.exceptions?.some(e => e.kind===kind && !e.closeNote && e.decision!=='REJECTED'))
+})
+const decisions = {PENDING:'待审批',APPROVED:'已批准',REJECTED:'已驳回'}
 const payments:Record<string,string> = {PAID:'已缴费', FREE:'免费', WAIVED:'已减免', PENDING:'待缴费', REFUNDED:'已退款'}
 const outcomes:Record<string,string> = {PLANNED:'待报告', PRESENTED:'本人报告', SUBSTITUTE:'代讲', ABSENT:'缺席'}
 const editing = ref<Kind>()
@@ -97,6 +111,21 @@ async function save(kind:Kind) {
             </form>
           </div>
         </template>
+      </section>
+      <section v-if="row.exceptions?.length || available.length" class="exceptions">
+        <h3>逐稿例外</h3>
+        <p>批准仅适用于本版名单的指定项目。实际收件、缴费与签到状态单独记录。</p>
+        <div v-for="entry in row.exceptions" :key="entry.id" class="mark">
+          <strong>{{ exceptionKinds[entry.kind] }} · 第 {{ entry.version }} 版 · {{ decisions[entry.decision] }}</strong>
+          <p v-if="entry.basis">申请人 {{ entry.applicant }} · {{ entry.basis }}</p>
+          <p v-if="entry.reviewNote">审批人 {{ entry.reviewer }} · {{ entry.reviewNote }}</p>
+          <p v-if="entry.closeNote">已失效 · {{ entry.closeNote }}</p>
+          <PaperExceptionForm v-if="canChange && entry.mayReview && !entry.closeNote && entry.decision!=='REJECTED'
+            && (entry.kind==='REGISTRATION' || view.publication==='ENABLED')"
+            :api="api" :entry="entry" :kind="entry.kind" :numbers="[row.paper.number]" :version="version" @saved="emit('saved')" />
+        </div>
+        <PaperExceptionForm v-for="kind in available" :key="kind" :kind="kind" :numbers="[row.paper.number]"
+          :api="api" :version="version" @saved="emit('saved')" />
       </section>
       <details v-if="view.canWithdraw && row.paper.decision === 'ACCEPTED'" class="withdraw">
         <summary>办理录用后撤稿</summary>

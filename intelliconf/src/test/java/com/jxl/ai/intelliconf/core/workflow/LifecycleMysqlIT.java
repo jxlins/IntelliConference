@@ -3,6 +3,7 @@ package com.jxl.ai.intelliconf.core.workflow;
 import cn.hutool.core.bean.BeanUtil;
 import com.jxl.ai.intelliconf.core.data.PaperLedger;
 import com.jxl.ai.intelliconf.core.data.ResultBatches;
+import com.jxl.ai.intelliconf.core.data.PaperExceptions;
 import com.jxl.ai.intelliconf.core.data.PaperProgress;
 import com.jxl.ai.intelliconf.core.data.ProgramService;
 import com.jxl.ai.intelliconf.core.data.RegistrationService;
@@ -340,7 +341,8 @@ class LifecycleMysqlIT {
         var redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
         var registrations = new com.jxl.ai.intelliconf.core.data.RegistrationService(db,members);
         var reviews = new ReviewFlow(db,members,tasks);
-        var service = new ConferenceTaskServiceImpl(new TaskGate(registrations,tasks, mapper(ConferenceMailAccountMapper.class)),
+        var taskGate = new TaskGate(registrations,tasks,mapper(ConferenceMailAccountMapper.class));
+        var service = new ConferenceTaskServiceImpl(taskGate,
                 mapper(ConfTaskMailPlanMapper.class), null, tasks, mapper(ConfTaskDefMapper.class), stages,
                 mapper(ConfStageDefMapper.class), conference, null, null, mapper(ConfTaskAttachmentMapper.class),
                 mapper(ConfTaskLogMapper.class), null, definitions, roles, null, members, permissions, redis,reviews);
@@ -832,6 +834,55 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> progress.view(2L,"52"));
         login("1");
         assertEquals(1, registrations.reminders(2).size());
+        var exceptions = new PaperExceptions(db,members);
+        var finals = taskIdFor.apply("COLLECT_CAMERA_READY_PAPERS");
+        var rights = taskIdFor.apply("COLLECT_COPYRIGHT_FORMS");
+        assertEquals(List.of("P2"),service.getTaskSystemCheck(2L,finals,"1").getMissingPaperNumbers());
+        assertFalse(service.getTaskSystemCheck(2L,rights,"1").getCanComplete());
+        assertThrows(ClientException.class, () -> service.completeTask(2L,finals,"1",handoffCmd));
+        var finalRequest = new PaperExceptions.Command("P2","FINAL",3,"REQUEST",null,"external proceedings");
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"52",finalRequest));
+        assertThrows(ClientException.class, () -> exceptions.change(1L,"1",finalRequest));
+        exceptions.change(2L,"1",finalRequest);
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"1",finalRequest));
+        var requestId = progress.view(2L,"1").rows().get(1).exceptions().get(0).id();
+        var approveFinal = new PaperExceptions.Command("P2","FINAL",3,"APPROVE",requestId,"approved");
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"1",approveFinal));
+        login("4");
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"4",approveFinal));
+        login("3");
+        exceptions.change(2L,"3",approveFinal);
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"3",approveFinal));
+        login("1");
+        assertTrue(service.getTaskSystemCheck(2L,finals,"1").getCanComplete());
+        assertFalse(service.getTaskSystemCheck(2L,rights,"1").getCanComplete());
+        var rightsRequest = new PaperExceptions.Command("P2","RIGHTS",3,"REQUEST",null,"pending license");
+        exceptions.change(2L,"1",rightsRequest);
+        var rightsId = progress.view(2L,"1").rows().get(1).exceptions().get(0).id();
+        login("3");
+        exceptions.change(2L,"3",new PaperExceptions.Command("P2","RIGHTS",3,"REJECT",rightsId,"need record"));
+        login("1");
+        assertFalse(service.getTaskSystemCheck(2L,rights,"1").getCanComplete());
+        exceptions.change(2L,"1",rightsRequest);
+        var newId = progress.view(2L,"1").rows().get(1).exceptions().get(0).id();
+        login("3");
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"3",
+                new PaperExceptions.Command("P2","RIGHTS",3,"APPROVE",rightsId,"stale")));
+        exceptions.change(2L,"3",new PaperExceptions.Command("P2","RIGHTS",3,"APPROVE",newId,"confirmed"));
+        exceptions.change(2L,"3",new PaperExceptions.Command("P2","RIGHTS",3,"REVOKE",newId,"request changed"));
+        login("1");
+        assertFalse(service.getTaskSystemCheck(2L,rights,"1").getCanComplete());
+        progress.record(2L,"1",new PaperProgress.Update("P2","FINAL",true,"actual",0));
+        progress.record(2L,"1",new PaperProgress.Update("P2","FINAL",false,"retracted",1));
+        assertFalse(service.getTaskSystemCheck(2L,finals,"1").getCanComplete());
+        login("51");
+        exceptions.change(2L,"51",new PaperExceptions.Command("P1","REGISTRATION",3,"REQUEST",null,"invited"));
+        assertEquals(List.of("P1"),service.getTaskSystemCheck(2L,tracking,"51").getPendingExceptionNumbers());
+        login("1");
+        var regRequest = progress.view(2L,"1").rows().get(0).exceptions().get(0);
+        exceptions.change(2L,"1",new PaperExceptions.Command("P1","REGISTRATION",3,"APPROVE",regRequest.id(),"confirmed"));
+        assertEquals(List.of(expectedGaps.get(1)),registrations.gaps(2));
+        assertFalse(progress.view(2L,"1").rows().get(0).covered());
         var paid = new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration("demo@example.org","Demo",
                 "PAID","USD",java.math.BigDecimal.TEN,"receipt",List.of("P1","P2"),0,null);
         assertThrows(ClientException.class, () -> registrations.save(1,"1",paid));
@@ -842,6 +893,7 @@ class LifecycleMysqlIT {
         login("51");
         assertThrows(ClientException.class, () -> registrations.save(2,"51",paid));
         assertTrue(service.getTaskSystemCheck(2L,tracking,"51").getCanComplete());
+        assertEquals("COMPLETED",service.completeTask(2L,tracking,"51",handoffCmd).getTaskStatus());
         login("1");
         assertThrows(ClientException.class, () -> registrations.save(2,"1",paid));
         assertTrue(registrations.reminders(2).isEmpty());
@@ -862,7 +914,9 @@ class LifecycleMysqlIT {
         var registered = progress.view(2L,"1").rows();
         assertTrue(registered.get(0).covered());
         assertTrue(registered.get(1).registrations().get(0).checkedIn());
-        assertTrue(registered.get(1).marks().isEmpty());
+        assertEquals(java.util.Set.of("FINAL"),registered.get(1).marks().keySet());
+        assertFalse(registered.get(1).marks().get("FINAL").confirmed());
+        assertEquals("已补齐",registered.get(0).exceptions().get(0).closeNote());
         login("4");
         var restricted = progress.view(2L,"4");
         assertFalse(restricted.editable());
@@ -873,6 +927,17 @@ class LifecycleMysqlIT {
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 paid.email(),"Demo","REFUNDED","USD",paid.amount(),"refund",paid.papers(),2,null));
         assertEquals(expectedGaps,registrations.gaps(2));
+        for (var code : List.of("PUBLISH_PROCEEDINGS","CLOSE_CONFERENCE_PROJECT")) {
+            var downstream = ConfTaskDO.builder().conferenceId(2L).taskCode(code).build();
+            assertTrue(assertThrows(ClientException.class, () -> taskGate.check(downstream,new java.util.Date()))
+                    .getMessage().contains("有效注册"));
+        }
+        var newRequest = new PaperExceptions.Command("P1","REGISTRATION",3,"REQUEST",null,"new reason");
+        exceptions.change(2L,"1",newRequest);
+        var pendingId=progress.view(2L,"1").rows().get(0).exceptions().get(0).id();
+        login("3");
+        exceptions.change(2L,"3",new PaperExceptions.Command("P1","REGISTRATION",3,"APPROVE",pendingId,"verified"));
+        login("1");
         assertTrue(program.get(2L,"1").attendance().isEmpty());
         assertFalse(progress.view(2L,"1").rows().get(0).covered());
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
@@ -888,7 +953,10 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> batches.withdraw(1L,"4",cancel));
         batches.withdraw(2L,"4",cancel);
         assertThrows(ClientException.class, () -> batches.withdraw(2L,"4",cancel));
-        assertEquals(4,progress.view(2L,"4").batches().size());
+        var afterWithdrawal=progress.view(2L,"4");
+        assertEquals(4,afterWithdrawal.batches().size());
+        assertNotNull(afterWithdrawal.rows().get(0).exceptions().get(0).closeNote());
+        assertNull(afterWithdrawal.rows().get(0).exceptions().get(0).basis());
         assertEquals(List.of(expectedGaps.get(0)),registrations.gaps(2));
         assertThrows(ClientException.class, () -> registrations.reminders(2));
         login("51");
@@ -896,6 +964,9 @@ class LifecycleMysqlIT {
         login("2");
         batches.sign(2L,"2",new ResultBatches.Sign(4,"receipt-04","withdrawal checked"));
         login("1");
+        assertThrows(ClientException.class, () -> exceptions.change(2L,"1",finalRequest));
+        assertTrue(service.getTaskSystemCheck(2L,rights,"1").getCanComplete());
+        assertEquals("COMPLETED",service.completeTask(2L,rights,"1",handoffCmd).getTaskStatus());
         assertEquals(1,registrations.reminders(2).size());
         assertEquals("CANCELLED",program.get(2L,"1").slots().get(0).outcome());
         assertEquals(List.of("S4"),program.get(2L,"1").withdrawnSlots());

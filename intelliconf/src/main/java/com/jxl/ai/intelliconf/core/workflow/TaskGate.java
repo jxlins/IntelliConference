@@ -17,14 +17,25 @@ import java.util.*;
 public class TaskGate {
     private final com.jxl.ai.intelliconf.core.data.RegistrationService registrations;
     private final ConfTaskMapper tasks;
-    public Coverage coverage(Long id) {
+    public int batchVersion(Long id) { return registrations.batchVersion(id); }
+    public List<String> pendingExceptions(Long id,String kind) { return registrations.pendingExceptions(id,kind); }
+    public String paperIssue(Long id) {
+        if (!registrations.feature(id,"papers")) return null;
+        var required=registrations.feature(id,"publication") ? List.of("REGISTRATION","FINAL","RIGHTS") : List.of("REGISTRATION");
+        for (String kind:required) {
+            String issue=coverage(id,kind).issue();
+            if (issue!=null) return issue;
+        }
+        return null;
+    }
+    public Coverage coverage(Long id,String kind) {
         if (tasks.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
                 .eq(ConfTaskDO::getConferenceId,id).eq(ConfTaskDO::getTaskCode,"ACK_RESULTS")
                 .eq(ConfTaskDO::getTaskStatus,"COMPLETED")) == 0 || tasks.unresolvedRecords(id,"RESULT") > 0
                 || registrations.needsSignature(id)) {
             return new Coverage("请先由会议秘书确认外部结果回执并完成名单签收",List.of(),false);
         }
-        return registrations.coverage(id);
+        return "REGISTRATION".equals(kind) ? registrations.coverage(id) : registrations.materials(id,kind);
     }
     public boolean usesLedger(Long id) { return registrations.configured(id); }
 
@@ -75,8 +86,9 @@ public class TaskGate {
             String issue=registrations.resultIssue(task.getConferenceId());
             if (issue!=null) throw new ClientException(issue);
         }
-        if ("TRACK_AUTHOR_REGISTRATION".equals(task.getTaskCode()) && usesLedger(task.getConferenceId())) {
-            String issue=coverage(task.getConferenceId()).issue();
+        Long id=task.getConferenceId();
+        if (Set.of("PUBLISH_PROCEEDINGS","CLOSE_CONFERENCE_PROJECT").contains(task.getTaskCode())) {
+            String issue=paperIssue(id);
             if (issue!=null) throw new ClientException(issue);
         }
         if (Set.of("PUBLISH_FINAL_PROGRAM","ACTUAL_PRESENTATIONS","CHECK_PROGRAM_CONFLICTS",

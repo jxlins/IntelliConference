@@ -16,12 +16,15 @@ public final class OrganizerPlan {
                        String type, String completion, int review, int core, int order, Date start, Date end) {}
     public record Excluded(String code, String name, String reason) {}
     public static final List<String> RESULT_FLOW = List.of("IMPORT_EXTERNAL_RESULTS","ACK_RESULTS","TRACK_AUTHOR_REGISTRATION");
+    public static final Map<String,String> MATERIALS = Map.of("COLLECT_CAMERA_READY_PAPERS","FINAL",
+            "COLLECT_COPYRIGHT_FORMS","RIGHTS");
 
     public static String instructions(String code, String fallback) {
         return switch (code) {
             case "IMPORT_EXTERNAL_RESULTS" -> "程序主席在论文台账导入全部结果，核对未决稿后完成任务，交会议秘书签收。";
             case "ACK_RESULTS" -> "会议秘书在论文与作者签收最新名单，处理会务台账中的待办交接，返回完成任务后交注册主席。";
             case "TRACK_AUTHOR_REGISTRATION" -> "注册主席检查缺口稿号，联系组织者登记或更正注册，再重新检查。";
+            case "COLLECT_CAMERA_READY_PAPERS","COLLECT_COPYRIGHT_FORMS" -> "出版主席在论文与作者逐稿登记凭据。仍缺材料时可申请例外，由其他组织者或大会主席审批。";
             default -> fallback;
         };
     }
@@ -159,7 +162,7 @@ public final class OrganizerPlan {
             if (!a.before(b)) { a=w.start(); b=w.end(); }
         }
         items.add(new Item(t.id(),t.stage(),t.code(),name,instructions(t.code(),name+"，记录结果及例外"),t.role(),t.type(),
-                t.completion(),t.review(),t.core(),t.order(),a,b));
+                MATERIALS.containsKey(t.code()) ? "SYSTEM_CHECK" : t.completion(),t.review(),t.core(),t.order(),a,b));
     }
 
     private void add(String stage,String code,String title,String role) {

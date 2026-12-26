@@ -100,7 +100,7 @@ onMounted(load)
         <span>有效报名 <b>{{ data.rows.filter(valid).length }}</b></span>
         <span>已签到 <b>{{ data.rows.filter(r => r.checkedIn).length }}</b></span>
         <button v-if="!data.archived" class="waiting" @click="showWaiting">待签到 {{ waiting }} 人 →</button>
-        <span>未覆盖录用稿 <b>{{ data.gaps.length }}</b></span>
+        <span>待核对录用稿 <b>{{ data.gaps.length }}</b></span>
         <span v-for="[currency,amount] in totals" :key="currency">实收 {{ currency }} <b>{{ (amount/100).toFixed(2) }}</b></span>
       </section>
       <el-tabs v-model="tab">
@@ -130,7 +130,7 @@ onMounted(load)
           </el-table>
         </el-tab-pane>
         <el-tab-pane label="录用稿注册缺口" name="gaps">
-          <p>仅核对已导入的录用稿。至少一名署名作者的有效报名关联该稿件后移出名单。</p>
+          <p>仅核对已导入的录用稿。有效报名已覆盖或本版注册例外已获批准的稿件会移出名单。例外不会生成缴费和签到记录。</p>
           <RecordFilters v-model="gapQuery" placeholder="论文编号、标题或作者邮箱" :count="gaps.length" :total="data.gaps.length" />
           <el-table :data="gaps" :empty-text="data.gaps.length ? '没有匹配的论文' : '未发现缺口，请确认录用名单已导入'">
             <el-table-column prop="number" label="编号" :width="compact ? 70 : 120" />

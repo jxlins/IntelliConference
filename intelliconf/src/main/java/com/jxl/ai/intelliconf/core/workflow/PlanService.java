@@ -115,6 +115,13 @@ public class PlanService {
                 """,Integer.class,id,dates.get("start"),dates.get("end"))>0)
             throw new ClientException("现有场次超出新会期，请先调整或取消场次");
         com.jxl.ai.intelliconf.core.data.ShiftService.checkWindow(db,id,dates.get("start"),dates.get("end"));
+        if (!plan.settings.has("papers") || !plan.settings.has("publication")) {
+            db.update("""
+                    UPDATE conf_paper_exception SET closed_at=NOW(),closed_by=?,close_note='方案已停用此项'
+                    WHERE conference_id=? AND closed_at IS NULL AND decision IN ('PENDING','APPROVED')
+                    AND (kind<>'REGISTRATION' OR ?=0)
+                    """,actor,id,plan.settings.has("papers") ? 1 : 0);
+        }
         db.update("""
                 INSERT INTO conf_workflow_profile(conference_id,revision,settings,changed_by) VALUES(?,?,?,?)
                 ON DUPLICATE KEY UPDATE revision=VALUES(revision),settings=VALUES(settings),changed_by=VALUES(changed_by)

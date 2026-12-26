@@ -28,6 +28,8 @@ public class TaskSystemCheckRespDTO {
     private String message;
 
     private List<String> missingPaperNumbers;
+    private Integer resultVersion;
+    private List<String> pendingExceptionNumbers;
 
     @Data
     @Builder

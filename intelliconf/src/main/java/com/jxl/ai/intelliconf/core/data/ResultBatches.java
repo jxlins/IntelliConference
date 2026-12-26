@@ -52,6 +52,10 @@ public class ResultBatches {
     // Import, signature and withdrawal share the conference write lock.
     static void append(JdbcTemplate db,long id,String actor,String source,List<Delta> changes) {
         if (changes.isEmpty()) return;
+        db.update("""
+                UPDATE conf_paper_exception SET closed_at=NOW(),closed_by=?,close_note='名单版本已更新'
+                WHERE conference_id=? AND closed_at IS NULL AND decision IN ('PENDING','APPROVED')
+                """,actor,id);
         try {
             db.update("""
                     INSERT INTO conf_result_batch(conference_id,version,source_label,changed_by,changes,

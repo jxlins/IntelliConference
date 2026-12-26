@@ -18,6 +18,13 @@ public class PaperController {
     private final PaperLedger ledger;
     private final PaperProgress progress;
     private final ResultBatches results;
+    private final PaperExceptions exceptions;
+
+    @PostMapping("/exceptions")
+    public Result<Void> exception(@PathVariable Long conferenceId,@Valid @RequestBody PaperExceptions.Command command) {
+        exceptions.change(conferenceId,UserContext.getUserId(),command);
+        return Results.success();
+    }
 
     @PostMapping("/sign")
     public Result<Void> sign(@PathVariable Long conferenceId,@Valid @RequestBody ResultBatches.Sign input) {

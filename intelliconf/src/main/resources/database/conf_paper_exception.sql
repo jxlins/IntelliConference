@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS conf_paper_exception (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    conference_id BIGINT NOT NULL,
+    paper_no VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    kind VARCHAR(20) NOT NULL,
+    batch_version INT NOT NULL,
+    applicant VARCHAR(100) NOT NULL,
+    basis VARCHAR(500) NOT NULL,
+    requested_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    decision VARCHAR(16) NOT NULL DEFAULT 'PENDING',
+    reviewer VARCHAR(100) NULL,
+    review_note VARCHAR(500) NULL,
+    reviewed_at TIMESTAMP NULL,
+    closed_by VARCHAR(100) NULL,
+    close_note VARCHAR(500) NULL,
+    closed_at TIMESTAMP NULL,
+    PRIMARY KEY (id),
+    KEY ix_exception_paper (conference_id,paper_no,kind,batch_version),
+    FOREIGN KEY (conference_id,paper_no) REFERENCES conf_paper(conference_id,paper_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

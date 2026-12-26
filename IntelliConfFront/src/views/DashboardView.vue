@@ -10,6 +10,7 @@ import ToolList from '../tools/ToolList.vue'
 import { conferenceLocation } from '../router/navigation'
 
 import ShiftRoster from '../core/data/ShiftRoster.vue'
+import PaperExceptionForm from '../core/data/PaperExceptionForm.vue'
 import TaskInbox from '../core/workflow/TaskInbox.vue'
 import ReviewPanel from '../core/workflow/ReviewPanel.vue'
 import CollaborationPanel from '../core/workflow/CollaborationPanel.vue'
@@ -123,6 +124,8 @@ interface TaskAssigneeCandidate {
 }
 
 interface TaskSystemCheck {
+  resultVersion?: number
+  pendingExceptionNumbers?: string[]
   missingPaperNumbers?: string[]
   taskCode: string
   checkType: string
@@ -152,6 +155,11 @@ const completingTask = ref(false)
 const activeTask = ref<TaskInfo | null>(null)
 const taskAttachments = ref<TaskAttachment[]>([])
 const taskSystemCheck = ref<TaskSystemCheck | null>(null)
+const requestablePapers = computed(() => {
+  const check=taskSystemCheck.value
+  const pending=new Set(check?.pendingExceptionNumbers)
+  return (check?.missingPaperNumbers ?? []).filter(number=>!pending.has(number))
+})
 const assigneeCandidates = ref<TaskAssigneeCandidate[]>([])
 const selectedAssigneeUserId = ref<number | null>(null)
 const assigningTask = ref(false)
@@ -1156,6 +1164,13 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
               <p v-if="taskSystemCheck.missingPaperNumbers?.length" class="missing-papers">
                 待核对稿号（{{ taskSystemCheck.missingPaperNumbers.length }}） {{ taskSystemCheck.missingPaperNumbers.join('、') }}
               </p>
+              <p v-if="taskSystemCheck.pendingExceptionNumbers?.length" class="missing-papers">
+                例外待审 · {{ taskSystemCheck.pendingExceptionNumbers.join('、') }}
+              </p>
+              <PaperExceptionForm v-if="activeTask.taskCode==='TRACK_AUTHOR_REGISTRATION' && canExecute && conferenceInfo
+                && conferenceInfo.currentState!=='ARCHIVED' && taskSystemCheck.resultVersion && requestablePapers.length"
+                :api="'/api/conferences/'+conferenceInfo.id+'/papers'" :version="taskSystemCheck.resultVersion"
+                :numbers="requestablePapers" kind="REGISTRATION" @saved="retrySystemCheck" />
               <div v-if="taskSystemCheck.requiredRoleCount != null" class="drawer-grid">
                 <span>必需角色：{{ taskSystemCheck.requiredRoleCount }}</span>
                 <span>已就位角色：{{ taskSystemCheck.acceptedRequiredRoleCount }}</span>
@@ -1200,6 +1215,8 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
             type="primary" plain :loading="reminding" @click="remindLead">站内催办负责人</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.paperRead && ['IMPORT_EXTERNAL_RESULTS','ACK_RESULTS'].includes(activeTask.taskCode)"
             type="primary" plain @click="router.push(conferenceLocation('PaperLedger',confId,{fromTask:activeTask.taskId}))">核对论文结果</el-button>
+          <el-button v-if="conferenceInfo?.dataAccess?.paperRead && ['COLLECT_CAMERA_READY_PAPERS','COLLECT_COPYRIGHT_FORMS','TRACK_AUTHOR_REGISTRATION','PUBLISH_PROCEEDINGS','CLOSE_CONFERENCE_PROJECT'].includes(activeTask.taskCode)"
+            type="primary" plain @click="router.push(conferenceLocation('PaperLedger',confId,{fromTask:activeTask.taskId}))">核对逐稿进度与例外</el-button>
           <el-button v-if="conferenceInfo?.dataAccess?.operations.includes(recordTypes[activeTask.taskCode] ?? '')" type="primary" plain
             @click="router.push(conferenceLocation('Operations',confId,{kind:recordTypes[activeTask.taskCode],fromTask:activeTask.taskId}))">
             核对会务台账

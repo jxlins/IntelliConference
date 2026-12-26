@@ -25,9 +25,9 @@ public class PaperProgress {
     public record Slot(String number, String room, String speaker, String outcome, String presenter,
                        Boolean speakerCheckedIn, Boolean presenterCheckedIn) {}
     public record Row(PaperLedger.Paper paper, boolean covered, List<Registration> registrations,
-                      List<Slot> slots, Map<String,Mark> marks) {}
+                      List<Slot> slots, Map<String,Mark> marks,List<PaperExceptions.Entry> exceptions) {}
     public record View(boolean owner, boolean editable, String publication, List<Row> rows,
-                       List<ResultBatches.Batch> batches,boolean canSign,boolean canWithdraw) {}
+                       List<ResultBatches.Batch> batches,boolean canSign,boolean canWithdraw,boolean exceptionsEnabled) {}
 
     private String publication(long id) {
         return db.query("""
@@ -89,10 +89,12 @@ public class PaperProgress {
             marks.computeIfAbsent(rs.getString(1),k -> new HashMap<>()).put(rs.getString(2),
                     new Mark(rs.getBoolean(3),rs.getInt(4),publisher ? rs.getString(5) : null));
         },id);
+        var exceptions = PaperExceptions.history(db,id,roles,actor,open);
         return new View(owner,editable,mode,list.stream().map(p -> new Row(p,covered.contains(p.number()),
                 registrations.getOrDefault(p.number(),List.of()),slots.getOrDefault(p.number(),List.of()),
-                marks.getOrDefault(p.number(),Map.of()))).toList(),ResultBatches.history(db,id),
-                open && (owner || roles.contains("SECRETARY")),open && (owner || roles.contains("PROGRAM_CHAIR")));
+                marks.getOrDefault(p.number(),Map.of()),exceptions.getOrDefault(p.number(),List.of()))).toList(),ResultBatches.history(db,id),
+                open && (owner || roles.contains("SECRETARY")),open && (owner || roles.contains("PROGRAM_CHAIR")),
+                open && PaperExceptions.enabled(db,id,"papers") && ResultBatches.signed(db,id));
     }
 
     @Transactional
@@ -122,5 +124,6 @@ public class PaperProgress {
                 INSERT INTO conf_paper_milestone(conference_id,paper_no,kind,revision,confirmed,evidence,changed_by)
                 VALUES(?,?,?,?,?,?,?)
                 """,id,change.number(),change.kind(),latest.revision()+1,change.confirmed(),change.evidence().strip(),actor);
+        if (change.confirmed()) PaperExceptions.resolve(db,id,change.number(),change.kind(),actor);
     }
 }
