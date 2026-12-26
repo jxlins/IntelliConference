@@ -26,6 +26,8 @@ const route = useRoute()
 </template>
 
 <style>
+/* Keep table widths stable when filtering adds or removes the page scrollbar. */
+html:has(.business-page) { scrollbar-gutter:stable }
 .workspace .business-page {
   --el-color-primary:#087568; --el-color-primary-light-9:#edf8f6;
   max-width:1280px; margin:0 auto; padding:24px; box-sizing:border-box;

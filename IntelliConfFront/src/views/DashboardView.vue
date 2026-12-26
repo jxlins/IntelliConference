@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { refreshConferenceAccess } from '../core/conference'
 import { useRoute, useRouter } from 'vue-router'
 import { Bell, MagicStick, Message, Setting, Tickets, UserFilled } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox, type UploadRequestOptions } from 'element-plus'
@@ -138,6 +139,7 @@ const route = useRoute()
 const confId = computed(() => String(route.query.confId || ''))
 
 const conferenceInfo = ref<ConferenceInfo | null>(null)
+const refreshAccess = inject(refreshConferenceAccess)
 const stages = ref<StageInfo[]>([])
 const tasks = ref<TaskInfo[]>([])
 const loading = ref(false)
@@ -733,7 +735,15 @@ async function refreshWorkflow() {
       http.get(`/api/intelli-conf/v1/conference/${confId.value}/stages`),
       http.get(`/api/intelli-conf/v1/conference/${confId.value}`), loadGeneratedTasks(),
     ])
+    const becameArchived = conferenceInfo.value?.currentState !== 'ARCHIVED' && conference.data.data.currentState === 'ARCHIVED'
     conferenceInfo.value = conference.data.data
+    if (becameArchived) {
+      taskFilter.value = 'ALL'
+      selectedStageId.value = null
+      assigneeFilter.value = ''
+      taskKeyword.value = ''
+      refreshAccess?.()
+    }
     stages.value = (response.data.data || []).filter((row:StageInfo) => row.stageStatus !== 'CANCELLED')
   } catch { ElMessage.warning('操作已保存，请刷新页面查看最新进度') }
 }

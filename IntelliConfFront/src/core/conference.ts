@@ -1,4 +1,7 @@
 import http from '../utils/http'
+import type { InjectionKey } from 'vue'
+
+export const refreshConferenceAccess: InjectionKey<() => void> = Symbol('refreshConferenceAccess')
 
 /** Router confId is the conference short name. Domain APIs use the database ID. */
 export interface DataAccess {

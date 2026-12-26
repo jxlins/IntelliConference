@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch, type Component } from 'vue'
+import { computed, onMounted, provide, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Menu, Calendar, Message, Setting, Stamp, Tickets, UserFilled } from '@element-plus/icons-vue'
 import { conferenceLocation, getConferenceId, type ConferenceRouteName } from '../router/navigation'
 
-import { resolveConference, type DataAccess } from '../core/conference'
+import { refreshConferenceAccess, resolveConference, type DataAccess } from '../core/conference'
 
 import ConferenceSwitcher from './ConferenceSwitcher.vue'
 
@@ -31,6 +31,10 @@ const expanded = ref(false)
 const title = ref('')
 const failed = ref(false)
 const retry = ref(0)
+provide(refreshConferenceAccess, () => {
+  staffManager.value = false
+  retry.value++
+})
 watch(() => route.fullPath, () => { expanded.value = false })
 const readiness = ref({ proceedings: false, certificates: false })
 

@@ -8,9 +8,20 @@ import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import { checkBusinessPages, businessFixture } from './businessPages.mjs'
 import { checkToolPages, toolFixture } from './toolPages.mjs'
+import { checkLifecycle, createLifecycleFixture } from './lifecyclePages.mjs'
 import { checkFieldPages, createFieldFixture } from './fieldPages.mjs'
 
-const app = readFileSync('dist/index.html', 'utf8')
+const app = readFileSync('dist/index.html', 'utf8').replace('<head>', `<head><script>
+  for (const type of ['error','unhandledrejection']) {
+    addEventListener(type, event => {
+      if (event.message === 'ResizeObserver loop completed with undelivered notifications.') {
+        parent.layoutNotices.push(location.pathname)
+        return
+      }
+      parent.testErrors.push(location.pathname + ' ' + (event.message || event.reason?.message || type))
+    })
+  }
+</script>`)
 const dateAfter = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
 const conferences = ['A', 'B'].map((shortName, i) => ({
   id: String(i + 1), title: i ? '城市设计研讨会' : '未来教育论坛', shortName, staffManager: !i,
@@ -67,7 +78,7 @@ async function exercise() {
   await wait(() => !get('.submit-btn').disabled, 'login retry')
   await click('登录')
   await wait(() => link('program') && link('conference-setup'), 'manager access')
-  if (frame.width === '390') {
+  if (+frame.width <= 1100) {
     if (get('nav').offsetWidth) throw Error('menu initially expanded')
     get('.toggle').click()
     await wait(() => link('program').offsetWidth, 'mobile menu')
@@ -139,7 +150,7 @@ async function exercise() {
   await click('预览阶段和任务 →')
   await click('确认并应用方案')
   await click('应用方案')
-  await wait(() => get('.console-header'), 'applied')
+  await checkLifecycle({frame,get,wait,input,button,doc,click})
   frame.src = '/portal'
   await wait(() => get('.conference-card:not(.featured) .enter'), 'back to portal')
   get('.conference-card:not(.featured) .enter').click()
@@ -212,7 +223,8 @@ async function exercise() {
   await checkBusinessPages({frame,get,wait,input,button,doc,click})
   await checkToolPages({frame,get,wait,input,button,doc,click})
   await checkFieldPages({frame,get,wait,input,button,doc,click})
-  document.body.textContent = 'PASS'
+  if (window.testErrors.length) throw Error(window.testErrors.join(' / '))
+  document.body.textContent = 'PASS ' + window.layoutNotices.join(',')
 }
 
 let failList = true
@@ -222,6 +234,7 @@ let failTasks = true
 let mismatch = true
 let failReview = true
 let field
+let lifecycle
 let pending
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
@@ -247,6 +260,7 @@ const server = createServer((req, res) => {
         && req.headers['x-review-ref'] === 'TEST-42' && !req.headers['x-approval-id']
       return res.end(JSON.stringify({code:valid ? '0' : '1',data:null}))
     }
+    if (lifecycle(req,res,path)) return
     const fixture = businessFixture(path) || toolFixture(path)
     if (fixture) return res.end(JSON.stringify({code:'0',data:fixture}))
     const detail = path.match(/^\/api\/conferences\/(\d+)\/tasks\/(\d+)$/)
@@ -295,28 +309,6 @@ const server = createServer((req, res) => {
     if (path.endsWith('/A/stages')) return res.end(JSON.stringify({code:'0',data:[
       {id:1,stageCode:'PREP',stageOrder:1,stageName:'会务准备',stageStatus:'IN_PROGRESS'},
     ]}))
-    if (path.endsWith('/conference/DEMO')) {
-      return res.end(JSON.stringify({code:'0', data:{title:'测试线上论坛',shortName:'DEMO',id:'3',
-        createTime:'2027-01-01 12:00:00',startTime:'2028-06-01',endTime:'2028-06-01',staffManager:true}}))
-    }
-    if (path.endsWith('/plan')) return res.end(JSON.stringify({code:'0',data:{revision:0}}))
-    if (path.endsWith('/plan/preview') || path.endsWith('/plan/apply') || path.endsWith('/v1/conference')) {
-      let raw = ''
-      req.setEncoding('utf8')
-      req.on('data', part => { raw += part })
-      req.on('end', () => {
-        const body = JSON.parse(raw)
-        const valid = body.settings
-          ? body.settings.mode === 'ONLINE' && Object.keys(body.settings.dates).length === 5
-          : body.shortName === 'DEMO' && !body.city && !body.country
-        const times = {start:'2028-06-01T01:00:00Z',end:'2028-06-01T02:00:00Z'}
-        res.end(JSON.stringify({code:valid ? '0' : '1',data:{
-          items:[{...times,code:'CHECK',name:'核对音响',stage:'LIVE',role:'SECRETARY',review:1}],
-          stages:[{...times,code:'LIVE',name:'会议执行'}],removed:[],skipped:[],
-          warnings:[],missingRoles:['SECRETARY'],added:1,retained:0}}))
-      })
-      return
-    }
     if (path.endsWith('/user/login')) {
       const body = failLogin ? { code: '1' } : { code: '0', data: { token: 'demo' } }
       failLogin = false
@@ -340,17 +332,19 @@ const server = createServer((req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   if (path !== '/run') return res.end(app)
   const width = Number(url.searchParams.get('width'))
-  res.end(`<img hidden src="/pending"><iframe width="${width}" height="810" src="/tools?confId=A&fromTask=42"></iframe>
+  res.end(`<script>window.testErrors=[];window.layoutNotices=[]</script><img hidden src="/pending"><iframe width="${width}" height="810" src="/tools?confId=A&fromTask=42"></iframe>
     <script>${checkBusinessPages}
     ${checkToolPages}
     ${checkFieldPages}
+    ${checkLifecycle}
     (${exercise})().catch(e=>document.body.textContent='FAIL '+e.message).finally(()=>fetch('/finish'))</script>`)
 })
 
 server.listen(0, '127.0.0.1')
 await new Promise(resolve => server.once('listening', resolve))
 try {
-  for (const width of [1366, 390]) {
+  for (const width of [1366, 390, 768, 320]) {
+    lifecycle = createLifecycleFixture()
     field = createFieldFixture()
     failList = true
     failPortal = true
@@ -364,7 +358,9 @@ try {
         '--headless', '--no-first-run', '--disable-background-networking', '--user-data-dir=' + profile,
         '--dump-dom', 'http://127.0.0.1:' + server.address().port + '/run?width=' + width,
       ], { timeout: 65000, windowsHide: true })
-      assert.match(stdout, /<body>PASS<\/body>/)
+      assert.match(stdout, /<body>PASS [^<]*<\/body>/)
+      const notices = stdout.match(/<body>PASS ([^<]+)/)?.[1]
+      if (notices) console.warn('ResizeObserver notifications deferred at',width,notices)
       console.log('Navigation passed at', width)
     } finally {
       rmSync(profile, { recursive: true, force: true, maxRetries: 5 })

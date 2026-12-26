@@ -1037,7 +1037,7 @@ onBeforeUnmount(stopDiscoveryPolling)
           <el-empty v-if="!committeeLoading && !committeeError && !filteredGroups.length" :description="committeeGroups.length ? '没有匹配的岗位' : '暂无可用委员会角色'" />
         </el-tab-pane>
 
-        <el-tab-pane :label="'参会者 · ' + participantCount" name="participants">
+        <el-tab-pane :label="'参会者 · ' + participantCount" name="participants" lazy>
           <div class="lifecycle-panel">
             <div class="lifecycle-heading">
               <div>
