@@ -84,7 +84,7 @@ public class TaskMailAutomationService {
             for (ConfTaskDO task : emailTasks) createPlanIfMissingWhenNear(task);
         }
         var assigned = emailTasks.stream()
-                .filter(task -> task.getPrincipalUserId() != null && task.getPrincipalUserId().toString().equals(actor))
+                .filter(task -> memberRoleService.currentLead(conferenceId,actor,task.getPrincipalUserId(),task.getPrincipalRole()))
                 .map(ConfTaskDO::getId).toList();
         if (!owner && assigned.isEmpty()) return List.of();
         return planMapper.selectList(Wrappers.lambdaQuery(ConfTaskMailPlanDO.class)

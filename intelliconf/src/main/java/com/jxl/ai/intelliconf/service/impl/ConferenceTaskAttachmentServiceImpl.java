@@ -239,7 +239,10 @@ public class ConferenceTaskAttachmentServiceImpl implements ConferenceTaskAttach
                 && (selected==null ? memberRoles.hasRole(conferenceId,user,"GENERAL_CHAIR") : selected.equals(actor));
         boolean provider = upload && EvidenceCheck.chairCheck(task) && memberRoles.canManageStaff(conferenceId,user)
                 && taskMapper.toolConferenceOpen(conferenceId)==1;
-        if (actor == null || (!provider && !reviewer && !actor.equals(task.getPrincipalUserId()) && !memberRoles.isOrganizer(conferenceId, user))) {
+        boolean lead=actor!=null && actor.equals(task.getPrincipalUserId())
+                && (task.getPrincipalRole()==null || task.getPrincipalRole().isBlank()
+                    || memberRoles.hasRole(conferenceId,user,task.getPrincipalRole()));
+        if (actor == null || (!provider && !reviewer && !lead && !memberRoles.isOrganizer(conferenceId, user))) {
             throw new ClientException("仅负责人和会议组织者可以访问核对材料");
         }
         if (writing && ("PENDING_REVIEW".equals(task.getTaskStatus()) || "COMPLETED".equals(task.getTaskStatus()) || "CANCELLED".equals(task.getTaskStatus()))) {

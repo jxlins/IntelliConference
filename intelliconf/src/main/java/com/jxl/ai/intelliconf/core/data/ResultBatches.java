@@ -25,8 +25,12 @@ public class ResultBatches {
 
     public record Sign(@NotNull @PositiveOrZero Integer version, @NotBlank @Size(max=100) String reference,
                        @NotBlank @Size(max=1500) String memo) {}
+    public record Impact(int version,List<String> slots,int registrations,int actualReports,int exceptions,
+                         int publicationReceipts,boolean delivered) {}
     public record Withdraw(@NotNull @PositiveOrZero Integer version, @NotBlank @Size(max=80) String number,
-                           @NotBlank @Size(max=180) String reason) {}
+                           @NotBlank @Size(max=180) String reason,Impact expectedImpact) {
+        public Withdraw(int version,String number,String reason) { this(version,number,reason,null); }
+    }
     public record Delta(String number,String previous,String decision) {}
     public record Batch(int version,String source,String actor,String time,int total,int accepted,int pending,
                         List<Delta> changes,String receipt,String signedBy,String signedAt) {}
@@ -52,6 +56,10 @@ public class ResultBatches {
     // Import, signature and withdrawal share the conference write lock.
     static void append(JdbcTemplate db,long id,String actor,String source,List<Delta> changes) {
         if (changes.isEmpty()) return;
+        db.update("""
+                UPDATE conf_operation SET state='OPEN',revision=revision+1,changed_by=?
+                WHERE conference_id=? AND kind='PUBLICATION' AND state='CONFIRMED'
+                """,actor,id);
         db.update("""
                 UPDATE conf_paper_exception SET closed_at=NOW(),closed_by=?,close_note='名单版本已更新'
                 WHERE conference_id=? AND closed_at IS NULL AND decision IN ('PENDING','APPROVED')
@@ -111,17 +119,37 @@ public class ResultBatches {
                 """,ref,actor,id,current)!=1) throw new ClientException("本版已签收，请刷新");
     }
 
-    @Transactional(isolation=Isolation.READ_COMMITTED)
-    public void withdraw(Long id,String actor,Withdraw input) {
-        lock(id,input.version());
+    @Transactional(readOnly=true)
+    public Impact impact(Long id,String actor,String number) {
         var roles = members.getRoleCodes(id,actor);
         if (!roles.contains("ORGANIZER") && !roles.contains("PROGRAM_CHAIR"))
             throw new ClientException("仅组织者或程序主席可办理撤稿");
-        String number = input.number().strip();
-        if (input.reason().isBlank()) throw new ClientException("请填写撤稿依据");
         if (db.queryForObject("""
-                SELECT COUNT(*) FROM conf_paper WHERE conference_id=? AND paper_no=? AND decision='ACCEPTED'
+                SELECT COUNT(*) FROM conf_paper p JOIN conferences c ON c.id=p.conference_id
+                WHERE p.conference_id=? AND p.paper_no=? AND p.decision='ACCEPTED' AND c.del_flag=0
+                AND COALESCE(c.current_state,'')<>'ARCHIVED'
                 """,Integer.class,id,number)!=1) throw new ClientException("仅可撤回本会议已录用稿件");
+        return new Impact(version(db,id),db.queryForList("""
+                SELECT slot_no FROM conf_program WHERE conference_id=? AND paper_no=? AND outcome='PLANNED' ORDER BY slot_no
+                """,String.class,id,number),
+                db.queryForObject("SELECT COUNT(*) FROM conf_registration_paper WHERE conference_id=? AND paper_no=?",Integer.class,id,number),
+                db.queryForObject("SELECT COUNT(*) FROM conf_program WHERE conference_id=? AND paper_no=? AND outcome IN ('PRESENTED','ABSENT','SUBSTITUTE')",Integer.class,id,number),
+                db.queryForObject("SELECT COUNT(*) FROM conf_paper_exception WHERE conference_id=? AND closed_at IS NULL AND decision IN ('PENDING','APPROVED')",Integer.class,id),
+                db.queryForObject("SELECT COUNT(*) FROM conf_operation WHERE conference_id=? AND kind='PUBLICATION' AND state='CONFIRMED'",Integer.class,id),
+                db.queryForList("""
+                        SELECT confirmed FROM conf_paper_milestone WHERE conference_id=? AND paper_no=?
+                        AND kind='DELIVERY' ORDER BY revision DESC LIMIT 1
+                        """,Boolean.class,id,number).stream().findFirst().orElse(false));
+    }
+
+    @Transactional(isolation=Isolation.READ_COMMITTED)
+    public void withdraw(Long id,String actor,Withdraw input) {
+        lock(id,input.version());
+        String number=input.number().strip();
+        if (input.reason().isBlank()) throw new ClientException("请填写撤稿依据");
+        var impact=impact(id,actor,number);
+        if (input.expectedImpact()!=null && !impact.equals(input.expectedImpact()))
+            throw new ClientException("关联记录已变化，请重新核对撤稿影响");
         baseline(db,id,actor);
         if (db.update("""
                 UPDATE conf_paper SET decision='WITHDRAWN' WHERE conference_id=? AND paper_no=? AND decision='ACCEPTED'

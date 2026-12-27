@@ -11,4 +11,8 @@ public interface ConferenceMemberRoleService {
     boolean isOrganizer(Long conferenceId, String userId);
     void requireMember(Long conferenceId, String userId);
     void requireOrganizer(Long conferenceId, String userId);
+    default boolean currentLead(Long conferenceId,String actor,Long lead,String role) {
+        return lead!=null && lead.toString().equals(actor)
+                && (role==null || role.isBlank() || hasRole(conferenceId,actor,role));
+    }
 }

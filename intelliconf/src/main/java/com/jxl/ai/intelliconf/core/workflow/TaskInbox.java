@@ -58,7 +58,11 @@ public class TaskInbox {
         var index=new HashMap<Long,Task>();
         long now=System.currentTimeMillis();
         db.query("""
-                SELECT t.id,t.task_code,t.task_name,t.task_status,t.principal_user_id,t.planned_end_time,
+                SELECT t.id,t.task_code,t.task_name,t.task_status,
+                       CASE WHEN COALESCE(t.principal_role,'')='' OR EXISTS (
+                           SELECT 1 FROM conf_member_role r WHERE r.conference_id=t.conference_id
+                           AND r.user_id=t.principal_user_id AND r.member_status='ACTIVE' AND r.role_code=t.principal_role
+                       ) THEN t.principal_user_id END AS principal_user_id,t.planned_end_time,
                        t.completed_by,t.submitted_at,t.reviewed_at,t.update_time,l.id AS assignment,l.operation_time,
                        l.old_value,l.new_value,route.reviewer_id,route.created_at AS routed,
                        (SELECT MAX(v.revision) FROM conf_task_review v WHERE v.conference_id=t.conference_id

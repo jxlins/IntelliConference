@@ -785,7 +785,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         var conference=requireConferenceTaskViewPermission(conferenceId,actor);
         if ("ARCHIVED".equals(conference.getCurrentState())) throw new ClientException("会议已归档");
         if (!memberRoleService.canManageStaff(conferenceId,actor)
-                && !actor.equals(String.valueOf(task.getPrincipalUserId()))) {
+                && !memberRoleService.currentLead(conferenceId,actor,task.getPrincipalUserId(),task.getPrincipalRole())) {
             throw new ClientException("仅管理人员或当前负责人可以转交任务");
         }
     }
@@ -1010,8 +1010,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
         if (memberRoleService.isOrganizer(conferenceId, currentUserId)) {
             return;
         }
-        Long currentUserIdValue = parseLongSafely(currentUserId);
-        if (currentUserIdValue != null && currentUserIdValue.equals(task.getPrincipalUserId())) {
+        if (memberRoleService.currentLead(conferenceId,currentUserId,task.getPrincipalUserId(),task.getPrincipalRole())) {
             return;
         }
         throw new ClientException("You do not have permission to complete this task");
@@ -1022,7 +1021,7 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             return;
         }
         Long currentUserIdValue = parseLongSafely(currentUserId);
-        if (currentUserIdValue != null && currentUserIdValue.equals(task.getPrincipalUserId())) {
+        if (memberRoleService.currentLead(conferenceId,currentUserId,task.getPrincipalUserId(),task.getPrincipalRole())) {
             return;
         }
         if ("PENDING_REVIEW".equals(task.getTaskStatus()) && mayReview(conferenceId,task.getId(),currentUserId)) return;
@@ -1416,8 +1415,10 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
             return List.of();
         }
         boolean reviewer = isReviewer(conferenceId, currentUserId);
+        var roles=memberRoleService.getRoleCodes(conferenceId,currentUserId);
         return tasks.stream()
-                .filter(item -> currentUserIdValue.equals(item.getPrincipalUserId())
+                .filter(item -> (currentUserIdValue.equals(item.getPrincipalUserId())
+                        && (!StringUtils.hasText(item.getPrincipalRole()) || roles.contains(item.getPrincipalRole())))
                         || (matchesReviewer(designated.get(item.getTaskId()),currentUserIdValue,reviewer) && "PENDING_REVIEW".equals(item.getTaskStatus())))
                 .toList();
     }

@@ -21,12 +21,14 @@ public class PlanService {
     private final ConferenceTaskService workflow;
     private final ObjectMapper json;
 
-    public record Profile(int revision, OrganizerPlan.Settings settings) {}
+    public record Profile(int revision, OrganizerPlan.Settings settings,PlanImpact expectedImpact) {
+        public Profile(int revision,OrganizerPlan.Settings settings) { this(revision,settings,null); }
+    }
     public record Handoff(String code,String description,String status,String assignee) {}
     public record Preview(Collection<OrganizerPlan.Window> stages, List<OrganizerPlan.Item> items,
                           List<OrganizerPlan.Excluded> skipped, List<String> warnings,
                           List<String> removed, List<String> missingRoles, int added, int retained,
-                          List<Handoff> handoffs) {}
+                          List<Handoff> handoffs,PlanImpact impact) {}
 
     private void access(long id, String actor, boolean lock) {
         var state = db.queryForList("SELECT COALESCE(current_state,'') FROM conferences WHERE id=? AND del_flag=0"
@@ -61,6 +63,7 @@ public class PlanService {
         return plan;
     }
 
+    @Transactional(readOnly=true)
     public Preview preview(long id,String actor,Profile profile) {
         access(id,actor,false);
         var plan = build(profile.settings());
@@ -97,7 +100,8 @@ public class PlanService {
                     eligible.isEmpty() ? "岗位空缺" : "待指派",null) : current.get(0));
         }
         int retained = (int) active.stream().filter(codes::contains).count();
-        return new Preview(plan.stages.values(),plan.items,plan.skipped,plan.warnings,removed,missing,codes.size()-retained,retained,handoffs);
+        return new Preview(plan.stages.values(),plan.items,plan.skipped,plan.warnings,removed,missing,codes.size()-retained,retained,
+                handoffs,PlanImpact.inspect(db,id,plan));
     }
 
     @Transactional
@@ -109,11 +113,10 @@ public class PlanService {
         try { payload=json.writeValueAsString(plan.settings); }
         catch (JsonProcessingException e) { throw new ClientException("无法保存会议方案"); }
         var dates = plan.dates;
-        if (db.queryForObject("""
-                SELECT COUNT(*) FROM conf_program WHERE conference_id=? AND outcome<>'CANCELLED'
-                  AND (starts_at < ? OR ends_at > ?)
-                """,Integer.class,id,dates.get("start"),dates.get("end"))>0)
-            throw new ClientException("现有场次超出新会期，请先调整或取消场次");
+        var impact=PlanImpact.inspect(db,id,plan);
+        if (impact.blocked()) throw new ClientException("方案存在阻断事项，请重新预览并处理冲突");
+        if (profile.expectedImpact()!=null && !impact.equals(profile.expectedImpact()))
+            throw new ClientException("预览后关联数据已变化，请重新预览并核对影响");
         com.jxl.ai.intelliconf.core.data.ShiftService.checkWindow(db,id,dates.get("start"),dates.get("end"));
         if (!plan.settings.has("papers") || !plan.settings.has("publication")) {
             db.update("""

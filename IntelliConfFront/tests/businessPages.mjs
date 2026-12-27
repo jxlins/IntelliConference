@@ -47,6 +47,8 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
       await wait(() => get('.progress-detail')?.innerText.includes('test-receipt') && button('撤回确认'),'saved paper reference')
       get('.withdraw summary').click()
       await wait(() => button('确认撤稿')?.disabled,'withdrawal needs confirmation')
+      await click('核对撤稿影响')
+      await wait(()=>get('.withdraw .impact')?.innerText.includes('保留 1 条现场结果'),'impact preview')
       input('.withdraw input[placeholder^="撤稿依据"]','author request')
       input('.withdraw input[placeholder^="再次输入"]','wrong')
       if (!button('确认撤稿').disabled) throw Error('wrong paper number')
@@ -114,6 +116,7 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
 
 export function businessFixture(path) {
   const person = {name:'测试参会者',email:'demo@example.invalid',papers:['P-01'],amount:0,currency:'CNY',state:'FREE',role:'AUTHOR'}
+  if (path.endsWith('/papers/withdraw-impact')) return {version:1,slots:[],registrations:1,actualReports:1,exceptions:1,publicationReceipts:0,delivered:false}
   if (path.endsWith('/papers/progress')) return {owner:true,editable:true,publication:'ENABLED',canSign:true,canWithdraw:true,
     batches:[{version:1,source:'Sample',total:1,accepted:1,pending:0,changes:[{number:'P-01',decision:'ACCEPTED'}]}],rows:[{
     paper:{number:'P-01',title:'模拟论文',authors:[person.email],decision:'ACCEPTED'},covered:true,

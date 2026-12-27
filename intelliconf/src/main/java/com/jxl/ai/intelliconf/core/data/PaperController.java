@@ -32,6 +32,11 @@ public class PaperController {
         return Results.success();
     }
 
+    @GetMapping("/withdraw-impact")
+    public Result<ResultBatches.Impact> impact(@PathVariable Long conferenceId,@RequestParam String number) {
+        return Results.success(results.impact(conferenceId,UserContext.getUserId(),number));
+    }
+
     @PostMapping("/withdraw")
     public Result<Void> withdraw(@PathVariable Long conferenceId,@Valid @RequestBody ResultBatches.Withdraw input) {
         results.withdraw(conferenceId,UserContext.getUserId(),input);

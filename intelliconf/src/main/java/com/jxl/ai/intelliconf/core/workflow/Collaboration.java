@@ -26,7 +26,7 @@ public class Collaboration {
         boolean open() { return action.equals("CREATE") || action.equals("TRANSFER"); }
     }
     public record Board(List<Entry> items,List<Person> people,List<String> transfers,boolean editable) {}
-    private record Parent(Long lead,String status,boolean archived) {
+    private record Parent(Long lead,String status,boolean archived,String role) {
         boolean editable() {
             return !archived && Set.of("NOT_STARTED","IN_PROGRESS","REJECTED").contains(status);
         }
@@ -34,11 +34,11 @@ public class Collaboration {
 
     private Parent parent(long conf,long task,boolean lock) {
         var rows=db.query("""
-                SELECT t.principal_user_id,t.task_status,c.current_state FROM conf_task t
+                SELECT t.principal_user_id,t.task_status,c.current_state,t.principal_role FROM conf_task t
                 JOIN conferences c ON c.id=t.conference_id AND c.del_flag=0
                 WHERE t.conference_id=? AND t.id=?
                 """+(lock ? " FOR UPDATE" : ""), (r,n)->new Parent(r.getObject(1,Long.class),
-                r.getString(2),"ARCHIVED".equals(r.getString(3))),conf,task);
+                r.getString(2),"ARCHIVED".equals(r.getString(3)),r.getString(4)),conf,task);
         if (rows.isEmpty()) throw new ClientException("会议任务不存在");
         return rows.get(0);
     }
@@ -64,7 +64,7 @@ public class Collaboration {
     }
 
     private boolean manages(long conf,String actor,Parent parent) {
-        return members.canManageStaff(conf,actor) || actor.equals(String.valueOf(parent.lead()));
+        return members.canManageStaff(conf,actor) || members.currentLead(conf,actor,parent.lead(),parent.role());
     }
 
     @Transactional(readOnly=true)

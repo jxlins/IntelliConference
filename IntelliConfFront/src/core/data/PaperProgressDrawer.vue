@@ -30,17 +30,31 @@ const error = ref('')
 const reason = ref('')
 const confirmNumber = ref('')
 const withdrawalError = ref('')
+interface Impact { version:number; slots:string[]; registrations:number; actualReports:number; exceptions:number; publicationReceipts:number; delivered:boolean }
+const impact=ref<Impact>()
+async function inspectWithdrawal() {
+  busy.value=true
+  impact.value=undefined
+  withdrawalError.value=''
+  try {
+    const response=await http.get(props.api+'/withdraw-impact',{params:{number:props.row.paper.number}})
+    if (response.data.data?.version!==version.value) throw new Error('名单版本已变更，请关闭详情并刷新')
+    impact.value=response.data.data
+  } catch(e:any) { withdrawalError.value=e.response?.data?.message || e.message || '核对失败' }
+  finally { busy.value=false }
+}
 async function withdraw() {
   const number = props.row.paper.number
-  if (busy.value || confirmNumber.value !== number || !reason.value.trim()) return
+  if (busy.value || !impact.value || confirmNumber.value !== number || !reason.value.trim()) return
   busy.value = true
   withdrawalError.value = ''
   try {
-    await http.post(props.api+'/withdraw',{number,version:props.view.batches?.[0]?.version ?? 0,reason:reason.value.trim()})
+    await http.post(props.api+'/withdraw',{number,version:version.value,reason:reason.value.trim(),expectedImpact:impact.value})
     ElMessage.success('撤稿已登记，请重新签收名单并核对场次变更和费用')
     emit('saved')
   } catch (e:any) {
-    withdrawalError.value = e.response?.data?.message || e.message || '撤稿失败，请刷新核对'
+    impact.value=undefined
+    withdrawalError.value = e.response?.data?.message || '撤稿结果未确认，请刷新核对名单后再操作'
   } finally { busy.value = false }
 }
 function edit(kind:Kind) {
@@ -132,13 +146,18 @@ async function save(kind:Kind) {
         <summary>办理录用后撤稿</summary>
         <p>撤稿后无法在此恢复。将解除本稿的注册关联、取消未执行的场次并要求重新签收全会名单。不会自动退款或发信。</p>
         <p v-if="row.slots.length">请到议程页核对场次变更并通知相关人员。已登记的实际报告将保留。</p>
-        <p v-if="row.marks.DELIVERY?.confirmed">本稿已有出版交付记录，请另行联系出版方更正。</p>
+        <el-button :disabled="busy" @click="inspectWithdrawal">核对撤稿影响</el-button>
+        <div v-if="impact" class="impact">
+          <p>解除 {{ impact.registrations }} 条注册关联，保留 {{ impact.actualReports }} 条现场结果。取消场次 · {{ impact.slots.join('、') || '无' }}</p>
+          <p>全会 {{ impact.exceptions }} 条待审或已批准例外将失效，{{ impact.publicationReceipts }} 条出版回执将回到待办。</p>
+          <p v-if="impact.delivered">本稿已有出版交付记录，请另行联系出版方更正。</p>
+        </div>
         <form @submit.prevent="withdraw">
           <el-input v-model="reason" maxlength="180" placeholder="撤稿依据（对论文台账读者可见）" :disabled="busy" />
           <el-input v-model="confirmNumber" placeholder="再次输入本稿编号确认" :disabled="busy" />
           <p v-if="withdrawalError" role="alert">{{ withdrawalError }}</p>
           <el-button type="danger" native-type="submit" :loading="busy"
-            :disabled="confirmNumber !== row.paper.number || !reason.trim()">确认撤稿</el-button>
+            :disabled="!impact || confirmNumber !== row.paper.number || !reason.trim()">确认撤稿</el-button>
         </form>
       </details>
     </article>

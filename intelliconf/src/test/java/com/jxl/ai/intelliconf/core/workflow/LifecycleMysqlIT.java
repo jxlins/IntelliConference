@@ -842,7 +842,19 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> registrations.ledger(2,"51"));
         db.update("UPDATE conf_member_role SET member_status='INACTIVE' WHERE conference_id=2 AND user_id=51");
         assertThrows(ClientException.class, () -> service.getTaskSystemCheck(2L,tracking,"51"));
+        db.update("""
+                INSERT INTO conf_member_role(conference_id,user_id,role_code,role_name,committee_type,committee_name)
+                SELECT 2,51,role_code,role_name,committee_type,committee_name FROM conf_committee_role_def
+                WHERE role_code='LOCAL_CHAIR'
+                """);
+        assertTrue(members.isConferenceMember(2L,"51"));
+        assertThrows(ClientException.class, () -> service.getTaskDetail(2L,tracking,"51"));
+        assertThrows(ClientException.class, () -> service.listTaskAssigneeCandidates(2L,tracking,"51"));
+        assertThrows(ClientException.class, () -> reviews.board(2L,tracking,"51"));
+        assertThrows(ClientException.class, () -> new Collaboration(db,members).board(2L,tracking,"51"));
+        assertTrue(service.listGeneratedTasksForConference(2L,"51").stream().noneMatch(t -> tracking.equals(t.getTaskId())));
         login("1");
+        assertTrue(planner.preview(2,"1",hybrid).impact().reassign().contains("跟踪作者注册状态"));
         assertTrue(planner.preview(2,"1",hybrid).handoffs().stream().anyMatch(h -> h.status().equals("需改派")));
         db.update("UPDATE conf_member_role SET member_status='ACTIVE' WHERE conference_id=2 AND user_id=51");
         assertEquals(results,papers.list(2L,"1"));
@@ -983,6 +995,16 @@ class LifecycleMysqlIT {
         program.save(2L,"4",slotTwo);
         assertTrue(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM").contains("会场"));
         login("1");
+        var shiftedDates = new java.util.HashMap<>(dates);
+        shiftedDates.put("start","2027-06-02T09:00");
+        var shifted = new PlanService.Profile(2,new OrganizerPlan.Settings("HYBRID","Asia/Shanghai","English",
+                hybrid.settings().features(),shiftedDates));
+        var conflicts=planner.preview(2,"1",shifted).impact();
+        assertEquals(List.of("S5","S6"),conflicts.slots());
+        assertTrue(conflicts.blocked());
+        assertThrows(ClientException.class, () -> planner.apply(2,"1",shifted));
+        assertEquals(2,planner.get(2,"1").revision());
+        assertThrows(ClientException.class, () -> planner.preview(2,"3",shifted));
         records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry("VENUE","V2","Room A",
                 "CONFIRMED","","A",null,null,"CNY",java.math.BigDecimal.ZERO,"verified",0));
         assertNull(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM"));
@@ -1035,9 +1057,13 @@ class LifecycleMysqlIT {
                 "guest@example.org","Guest","WAIVED","USD",java.math.BigDecimal.ZERO,"approved",List.of(),0,null));
         assertEquals(2,registrations.ledger(2,"1").rows().size());
         var cancel = new ResultBatches.Withdraw(3,"P2","author request");
+        var beforeSchedule = batches.impact(2L,"1","P2");
         var planned = new ProgramService.Slot("S4","Second","A",paid.email(),"chair@example.org",
                 "P2",sessionStart,sessionStart.plusMinutes(15),List.of(),"PLANNED","","",0);
         program.save(2L,"1",planned);
+        assertThrows(ClientException.class, () -> batches.withdraw(2L,"1",
+                new ResultBatches.Withdraw(3,"P2","author request",beforeSchedule)));
+        assertEquals(List.of("S4"),batches.impact(2L,"1","P2").slots());
         login("3");
         assertThrows(ClientException.class, () -> batches.withdraw(2L,"3",cancel));
         login("4");
@@ -1065,7 +1091,12 @@ class LifecycleMysqlIT {
         assertEquals(List.of("P1"),registrations.ledger(2,"1").rows().stream()
                 .filter(r -> r.email().equals(paid.email())).findFirst().orElseThrow().papers());
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
-        planner.apply(2,"1",new PlanService.Profile(2,online));
+        var stalePlan = new PlanService.Profile(2,online,conflicts);
+        assertThrows(ClientException.class, () -> planner.apply(2,"1",stalePlan));
+        var recovery = planner.preview(2,"1",new PlanService.Profile(2,online)).impact();
+        assertFalse(recovery.blocked());
+        planner.apply(2,"1",new PlanService.Profile(2,online,recovery));
+        assertThrows(ClientException.class, () -> planner.apply(2,"1",new PlanService.Profile(2,online,recovery)));
         // Switching back keeps the three completed review steps as history.
         assertEquals(List.of("ACK_RESULTS","HANDOVER_BATCH","IMPORT_EXTERNAL_RESULTS"),db.queryForList("""
                 SELECT task_code FROM conf_task WHERE conference_id=2 AND stage_code='REVIEW'

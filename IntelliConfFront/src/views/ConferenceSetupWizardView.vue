@@ -3,12 +3,14 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { dateIssue, suggestDates } from '../core/workflow/planDates'
+import { applied, blockers, type Impact } from '../core/workflow/planImpact'
 import http from '../core/workflowHttp'
 import { getConferenceId, conferenceLocation } from '../router/navigation'
 
 interface WindowRow { code: string; name: string; start: string; end: string }
 interface Item extends WindowRow { stage: string; role: string; completion: string; review: number }
 interface Preview {
+  impact?:Impact
   handoffs?: { code:string; description:string; status:string; assignee?:string }[]
   stages: WindowRow[]; items: Item[]; skipped: { code: string; name: string; reason: string }[]
   warnings: string[]; removed: string[]; missingRoles: string[]; added: number; retained: number
@@ -22,6 +24,7 @@ const api = ref('')
 const busy = ref(false)
 const problem = ref('')
 const plan = ref<Preview>()
+const blocked = computed(()=>blockers(plan.value?.impact))
 const active = ref('')
 const form = reactive({
   mode: 'ONSITE', zone: 'Asia/Shanghai', language: '中文',
@@ -179,6 +182,7 @@ async function preview() {
   busy.value = true
   problem.value = ''
   plan.value = undefined
+  step.value = 2
   try {
     const result = (await http.post(api.value + '/preview',payload())).data.data
     if (!result?.items || !result?.stages) throw new Error('未能获取方案，请重新预览')
@@ -191,15 +195,23 @@ async function preview() {
   finally { busy.value = false }
 }
 async function apply() {
-  if (busy.value || !plan.value) return
+  if (busy.value || !plan.value || blocked.value.length) return
   const ok = await ElMessageBox.confirm(
     `新增或恢复 ${plan.value.added} 项，重新安排适用任务。取消 ${plan.value.removed.length} 项及其未发送计划。已完成记录保留，调整日期的已审批邮件须重新核对。`,
     '确认应用到本会议', {confirmButtonText:'应用方案',cancelButtonText:'返回检查',type:'warning'},
   ).catch(() => false)
-  if (!ok || !plan.value) return
+  if (!ok || !plan.value || busy.value || blocked.value.length) return
   busy.value = true
+  const sent={...payload(),expectedImpact:plan.value.impact}
   try {
-    await http.post(api.value+'/apply',payload(),{timeout:60000})
+    try {
+      await http.post(api.value+'/apply',sent,{timeout:60000})
+    } catch(e:any) {
+      if (e.response) throw e
+      const latest = await http.get(api.value).catch(()=>null)
+      if (!latest || !applied(latest.data.data,sent))
+        throw new Error('提交结果未确认，请刷新核对服务器方案版本，避免重复应用。')
+    }
     try { sessionStorage.removeItem(draftKey.value) } catch { /* The next revision ignores old drafts. */ }
     ElMessage.success('会议方案已应用')
     await router.push(conferenceLocation('Dashboard',key))
@@ -284,6 +296,15 @@ async function apply() {
         <p>{{ modeNames[form.mode] }} · {{ form.zone }} · {{ form.language }} · {{ selectedServices.join('、') || '基础会务' }}</p>
         <p>{{ form.dates.start }} 至 {{ form.dates.end }}</p>
         <p>新增或恢复 {{ plan.added }} 项 · 沿用 {{ plan.retained }} 项 · 取消 {{ plan.removed.length }} 项</p>
+        <div v-if="plan.impact" class="impact">
+          <strong>变更影响 · {{ plan.impact.changedDates.length }} 项任务调整日期</strong>
+          <p v-for="line in blocked" :key="line" role="alert">{{ line }}</p>
+          <p v-if="plan.impact.expiredExceptions">停用服务将使 {{ plan.impact.expiredExceptions }} 条待审或已批准的逐稿例外失效，恢复服务后需重新申请。</p>
+          <p v-if="plan.impact.reassign.length">岗位已失效，请到工作台改派 · {{ plan.impact.reassign.join('、') }}</p>
+          <p v-if="plan.impact.mailReview.length">请核对发送计划和既有回执 · {{ plan.impact.mailReview.join('、') }}</p>
+          <details v-if="plan.impact.changedDates.length"><summary>查看调整日期的任务</summary>{{ plan.impact.changedDates.join('、') }}</details>
+          <el-button text type="primary" :disabled="busy" @click="preview">重新核对影响</el-button>
+        </div>
         <el-alert v-if="plan.missingRoles.length" type="warning" :closable="false"
           :title="'尚无可指派成员：'+plan.missingRoles.map(r=>roles[r] || r).join('、')" />
         <template v-if="plan.handoffs?.length">
@@ -324,7 +345,7 @@ async function apply() {
         </el-table>
         <div class="actions">
           <el-button @click="go(2)">← 修改日期</el-button>
-          <el-button type="primary" :disabled="busy" @click="apply">确认并应用方案</el-button>
+          <el-button type="primary" :disabled="busy || blocked.length>0" @click="apply">确认并应用方案</el-button>
         </div>
       </section>
     </template>
@@ -347,6 +368,8 @@ label { display:grid; gap:8px; font-size:14px; }
 .stages small { display:block; font-weight:400; margin-top:6px; }
 .handoffs { padding-left:22px; font-size:14px; line-height:1.8; overflow-wrap:anywhere }
 .handoffs li { margin:8px 0 }
+.impact { margin:12px 0; padding:14px; background:#f1f7fa; line-height:1.7; border-radius:10px; font-size:14px; overflow-wrap:anywhere }
+.impact [role=alert] { color:#993511 }
 .handoffs strong,.handoffs .el-tag { margin-right:6px }
 .stages button[aria-pressed=true] { background:#164968; color:white; }
 section > .el-button { margin-top:18px; }

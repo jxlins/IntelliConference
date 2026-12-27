@@ -135,6 +135,9 @@ async function exercise() {
   await click('下一步 · 安排日期 →')
   await click('预览阶段和任务 →')
   await wait(() => get('.wizard')?.innerText.includes('核对音响') && get('.wizard').innerText.includes('会议秘书'), 'task preview')
+  if (!button('确认并应用方案').disabled || !get('.impact')?.innerText.includes('S-01')) throw Error('schedule impact missing')
+  await click('重新核对影响')
+  await wait(()=>button('确认并应用方案') && !button('确认并应用方案').disabled,'schedule recovery')
   if (get('.wizard').scrollWidth > get('.wizard').clientWidth || get('.content').scrollWidth > get('.content').clientWidth)
     throw Error('wizard overflow')
   await click('确认并应用方案')
@@ -299,7 +302,8 @@ const server = createServer((req, res) => {
       req.on('end',() => {
         const input = JSON.parse(body)
         if (path.endsWith('/sign') && input.version===1 && input.memo==='verified') receipt = input.reference
-        else if (receipt && input.version===1 && input.number==='P-01' && input.reason==='author request') withdrawn = true
+        else if (receipt && input.version===1 && input.number==='P-01' && input.reason==='author request'
+          && input.expectedImpact?.actualReports===1) withdrawn = true
         else return res.end(JSON.stringify({code:'1',message:'模拟版本冲突'}))
         res.end(JSON.stringify({code:'0',data:null}))
       })

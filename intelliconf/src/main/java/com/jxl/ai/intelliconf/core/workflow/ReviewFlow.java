@@ -121,7 +121,7 @@ public class ReviewFlow {
         var row=task(conf,id,actor,false);
         Long selected=tasks.designatedReviewer(conf,id);
         boolean manager=members.canManageStaff(conf,actor);
-        boolean lead=Objects.equals(row.getPrincipalUserId(),Long.valueOf(actor));
+        boolean lead=members.currentLead(conf,actor,row.getPrincipalUserId(),row.getPrincipalRole());
         boolean reviewer="PENDING_REVIEW".equals(row.getTaskStatus()) && (selected==null
                 ? members.hasRole(conf,actor,"GENERAL_CHAIR") : selected.toString().equals(actor));
         if (!manager && !lead && !reviewer) throw new ClientException("无权查看交接材料");
@@ -145,7 +145,7 @@ public class ReviewFlow {
     @Transactional
     public void receive(long conf,long id,String actor,long source,int revision) {
         var row=task(conf,id,actor,true);
-        if (!Objects.equals(row.getPrincipalUserId(),Long.valueOf(actor))
+        if (!members.currentLead(conf,actor,row.getPrincipalUserId(),row.getPrincipalRole())
                 || !Set.of("NOT_STARTED","IN_PROGRESS","REJECTED").contains(row.getTaskStatus()))
             throw new ClientException("仅当前下游负责人可签收未结束任务的成果");
         var delivery=incoming(row,Long.parseLong(actor)).stream()

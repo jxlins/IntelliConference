@@ -2,6 +2,7 @@
 export function createLifecycleFixture() {
   let meeting
   let applied = false
+  let previewed = false
   let submitted = false
   let reviewed = false
   let archived = false
@@ -32,12 +33,18 @@ export function createLifecycleFixture() {
     if (path.endsWith('/conference/DEMO/stages')) return reply([])
     if (!path.startsWith('/api/conferences/3/')) return false
     if (path.endsWith('/plan')) return reply({revision:0})
-    if (path.endsWith('/plan/preview') || path.endsWith('/plan/apply')) return receive(({settings})=>{
+    if (path.endsWith('/plan/preview') || path.endsWith('/plan/apply')) return receive(({settings,expectedImpact})=>{
       if (settings.mode!=='ONLINE' || Object.keys(settings.dates).length!==5 ||
           !settings.dates.start.startsWith(meeting.startTime) || applied) return reject()
-      if (path.endsWith('/apply')) applied=true
+      if (path.endsWith('/apply')) {
+        if (!expectedImpact || expectedImpact.slots.length) return reject()
+        applied=true
+      }
+      const impact={slots:previewed?[]:['S-01'],shifts:[],reviews:[],collaboration:[],sending:[],
+        reassign:[],mailReview:[],changedDates:[],withdrawnTasks:0,expiredExceptions:0}
+      previewed=true
       const {start,end} = settings.dates
-      reply({items:[first,closing].map(t=>({code:t.taskCode,name:t.taskName,stage:'LIVE',role:'SECRETARY',start,end})),
+      reply({impact,items:[first,closing].map(t=>({code:t.taskCode,name:t.taskName,stage:'LIVE',role:'SECRETARY',start,end})),
         stages:[{code:'LIVE',name:'会议执行',start,end}],removed:[],skipped:[],warnings:[],missingRoles:[],added:2,retained:0})
     })
     if (!applied) return false
