@@ -303,7 +303,8 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
             throw new ClientException("Invitation has expired");
         }
         UserDO currentUser = requireCurrentUser(currentUserId);
-        if (!normalizeEmail(invitation.getInviteeEmail()).equals(normalizeEmail(currentUser.getEmail()))) {
+        String accountEmail = invitationEmail(currentUser);
+        if (!normalizeEmail(invitation.getInviteeEmail()).equals(normalizeEmail(accountEmail))) {
             throw new ClientException("请使用被邀请邮箱登录。");
         }
         Date now = new Date();
@@ -329,7 +330,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
                     .committeeType(invitation.getCommitteeType())
                     .committeeName(invitation.getCommitteeName())
                     .memberName(StringUtils.hasText(currentUser.getRealName()) ? currentUser.getRealName() : currentUser.getUsername())
-                    .memberEmail(currentUser.getEmail())
+                    .memberEmail(accountEmail)
                     .affiliation(invitation.getInviteeAffiliation())
                     .memberStatus(ConferenceTaskConstant.MEMBER_STATUS_ACTIVE)
                     .joinedAt(now)
@@ -344,7 +345,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
             existingRole.setCommitteeType(invitation.getCommitteeType());
             existingRole.setCommitteeName(invitation.getCommitteeName());
             existingRole.setMemberName(StringUtils.hasText(currentUser.getRealName()) ? currentUser.getRealName() : currentUser.getUsername());
-            existingRole.setMemberEmail(currentUser.getEmail());
+            existingRole.setMemberEmail(accountEmail);
             existingRole.setAffiliation(invitation.getInviteeAffiliation());
             existingRole.setMemberStatus(ConferenceTaskConstant.MEMBER_STATUS_ACTIVE);
             existingRole.setStaffDelegated(0);
@@ -451,7 +452,7 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
         if (Set.of("SECRETARY","GENERAL_CHAIR","ORGANIZER").contains(role)) {
             memberRoleService.requireOrganizer(id,actor);
         } else if (!memberRoleService.isOrganizer(id,actor)
-                && normalizeEmail(email).equals(normalizeEmail(requireCurrentUser(actor).getEmail()))) {
+                && normalizeEmail(email).equals(normalizeEmail(invitationEmail(requireCurrentUser(actor))))) {
             throw new ClientException("不能调整自己的岗位，请联系创建者");
         }
     }
@@ -526,6 +527,12 @@ public class CommitteeInvitationServiceImpl implements CommitteeInvitationServic
             throw new ClientException("Invitation has already been declined");
         }
         return invitation;
+    }
+
+    // UserMapper's default result map can return the stored value. Keep normalization local
+    // to invitation matching so the general user response and session cache stay unchanged.
+    private String invitationEmail(UserDO user) {
+        return com.jxl.ai.intelliconf.toolkit.EncryptionUtil.decryptEmail(user.getEmail());
     }
 
     private UserDO requireCurrentUser(String currentUserId) {

@@ -109,6 +109,21 @@
 
 集成测试直接准备虚构会议基础记录，由阶段与任务服务生成任务，使用真实映射与数据库。测试替代 Redis、外部发信和会议信息查找，附件采用测试元数据，邮件结算使用模拟成功回执。未向真实人员发信，未操作真实印章。浏览器模拟接口和数据库服务测试分别执行。生产账号并发、实际 SMTP、真实文件内容及部署环境仍需验收。
 
+## L10 七阶段浏览器实连
+
+2026-12-27 · Chrome 在同一场在线论文会议中通过 7 个阶段、63 项任务、14 次审核、8 次附件上传和只读归档。浏览器使用 5 个虚构账号，另建一场同稿号会议检查隔离。七阶段演练的主会议从建会到归档始终保留投稿、出版、证书与收费选项，初始化之后未用 SQL 修改任务、日期、参与人或业务状态。五阶段无投稿回归由 LifecycleMysqlIT 单独执行。
+
+- [测试入口](../intelliconf/src/test/java/com/jxl/ai/intelliconf/core/workflow/BrowserLifecycleMysqlIT.java) 启动本机随机端口的 Spring Boot，使用空白 MySQL 8 和项目正式建表脚本。注册、登录、会话过滤、邀请接受、任务校验、附件与归档使用实际后端。Redis 会话存储、锁和缓存使用测试替身，邀请邮件截留在临时目录。
+- [本机浏览器服务](../IntelliConfFront/tests/liveLifecycle.mjs) 提供生产构建资源和回环接口代理。[浏览器演练](../IntelliConfFront/tests/liveJourney.mjs) 通过正式页面办理秘书签收、到场签到、程序主席确认报告人和大会主席核对附件并结项，回看议程、会后回执和归档状态。建会、分岗、循环办理任务等操作由浏览器脚本直接请求同一后端接口。脚本统计 267 次主动 API 请求，页面自己的请求另计。
+- 验证重复应用、错误账号接受邀请、跨会议访问与同稿号隔离、越权登记、换场后旧版提交、提前结项、材料上传者自审、归档后重新排期与写入均被拒绝。既有隔离演练另测撤权、退回重提、异常交班及连续值守。
+- 使用历史日期压缩周期，付费、出版和证明使用虚构凭据。未连接外部审稿平台、真实收费、外发、签章和生产服务。未覆盖实体手机、真实会场网络或人工易用性验收。L07 仍需按上文彩排。
+
+### 复跑方法
+
+1. 安装 JDK 17、Maven、Node 24、Chrome 和 MySQL 8。在 IntelliConfFront 执行 `npm run build`，保证 dist 与当前代码一致。
+2. 按下方隔离要求启动一次性 MySQL，在三个测试库之外再建空库 browser_test。该库已有表时，浏览器测试会停止。不要在常用实例上运行。将 CHROME 指向浏览器可执行文件，INTELLICONF_TEST_PORT 和 INTELLICONF_BROWSER_PORT 同时指向临时实例的回环端口。
+3. 在 intelliconf 目录执行 `mvn "-Dspring.config.name=isolated-browser" "-Dtest=*Test,*Tests,PaperLedgerMysqlIT,LifecycleMysqlIT,BrowserLifecycleMysqlIT" test`。核对 L10 PASS、7 个阶段与零跳过。未设置浏览器端口时不能据普通测试结果推断实连验收已通过。完成后关闭并清理临时实例和测试日志，避免分发临时邀请码或浏览器资料。
+
 ## 重跑与部署
 
 - 常规验证按 README 执行。集成测试限定在临时、无业务数据的本机 MySQL 8 实例。实例只监听回环地址，使用空的 workflow_test、ledger_test、team_test 三个库。不要将测试环境变量指向常用数据库。测试使用临时实例空密码 root，运行后关停并销毁实例。
