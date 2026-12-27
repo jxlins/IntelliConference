@@ -53,6 +53,7 @@ export function createFieldFixture() {
       return true
     }
     return send({
+      moves:[{number:'S1',fromRoom:'原会场',fromStart:base.start,toRoom:base.venue,toStart:base.start,toEnd:base.end}],
       events:[{id:70,source:11,kind:'FAULT',subject:'音响',note:'无声',state,created:base.start},
         {id:80,source:7,target:11,kind:'HANDOFF',subject:'交接设备',state:'PENDING',created:base.start}],
       slots:[{number:'S1',title:'主题报告',start:base.start,end:base.end,revision:3,outcome:'PLANNED',started:true}],
@@ -75,7 +76,7 @@ export async function checkFieldPages({frame,get,wait,input,button,doc,click}) {
     if (get('.field').scrollWidth > get('.field').clientWidth+1) throw Error('field layout')
   }
   await enter('VOLUNTEER')
-  if (button('接手异常') || button('已报告')) throw Error('volunteer permissions')
+  if (button('接手异常') || button('已报告') || button('接待签到') || button('代讲')) throw Error('volunteer permissions')
   await click('异常上报')
   await wait(()=>button('确认提交')?.disabled,'required note')
   input('.sheet input','投影仪')
@@ -125,7 +126,29 @@ export async function checkFieldPages({frame,get,wait,input,button,doc,click}) {
   await wait(()=>get('.sheet')?.innerText.includes('#12'),'check handoff target')
   await click('确认交班')
   await wait(()=>!get('.sheet'),'handoff done')
+  await enter('RECEPTION')
+  await click('接待签到')
+  await wait(()=>button('下一步核对')?.disabled,'required identity')
+  input('.sheet input[placeholder="与报名姓名一致"]','测试甲')
+  input('.sheet input[type=email]','desk@example.invalid')
+  await click('下一步核对')
+  await wait(()=>get('.sheet')?.innerText.includes('desk@example.invalid'),'check-in preview')
+  await click('确认登记')
+  await wait(()=>button('接待签到') && !get('.sheet'),'check-in complete')
+  if (get('.field').innerText.includes('测试甲')) throw Error('identity left on screen')
+  await enter('ROOM')
+  if (!get('.moves')?.innerText.includes('原会场')) throw Error('move details')
+  await click('代讲')
+  await wait(()=>get('.sheet textarea'),'substitute form')
+  input('.sheet textarea','主持人已核对')
+  if (!button('下一步核对').disabled) throw Error('missing actual presenter')
+  input('.sheet input[type=email]','alt@example.invalid')
+  await click('下一步核对')
+  await click('确认登记')
+  await wait(()=>!get('.sheet'),'substitute confirmed')
   const all = await mode('revoked')
+  if (all[7]?.kind!=='CHECK_IN' || all[8]?.kind!=='SUBSTITUTE' || all[8].email!=='alt@example.invalid')
+    throw Error('check-in or substitute payload')
   if (all[2]?.action!=='ACK' || all[3]?.revision!==3 || all[4]?.action!=='CLAIM' || all[5]?.action!=='RESOLVE' || all[6]?.target!==12)
     throw Error('field payloads')
   await click('刷新班次')

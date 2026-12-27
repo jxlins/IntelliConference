@@ -20,12 +20,17 @@ public class FieldService {
 
     public record Entry(@NotNull @Pattern(regexp="[A-Za-z0-9_-]{16,64}") String requestId,
                         @NotBlank String kind,@NotBlank @Size(max=160) String subject,
-                        @NotBlank @Size(max=500) String note,Long target,Integer revision) {}
+                        @NotBlank @Size(max=500) String note,Long target,Integer revision,@Email @Size(max=150) String email) {
+        public Entry(String requestId,String kind,String subject,String note,Long target,Integer revision) {
+            this(requestId,kind,subject,note,target,revision,null);
+        }
+    }
     public record Event(long id,long source,String kind,String subject,String note,String state,Long target,
                         String created,Long claimedBy,Long finishedBy,String result) {}
     public record Slot(String number,String title,String start,String end,String outcome,int revision,boolean started) {}
     public record Target(long id,String position,String start,String end) {}
-    public record Board(List<Event> events,List<Slot> slots,List<Target> targets) {}
+    public record Move(String number,String fromRoom,String fromStart,String toRoom,String toStart,String toEnd) {}
+    public record Board(List<Event> events,List<Slot> slots,List<Target> targets,List<Move> moves) {}
 
     private static boolean reports(ShiftService.Shift shift) {
         return Set.of("ROOM","SUPERVISOR").contains(shift.position());
@@ -75,28 +80,61 @@ public class FieldService {
                 """,(r,n)->new Event(r.getLong("id"),r.getLong("shift_id"),r.getString("kind"),
                 r.getString("subject"),r.getString("note"),r.getString("visible_state"),r.getObject("target_shift",Long.class),
                 local(r.getTimestamp("created_at"),zone),r.getObject("claimed_by",Long.class),
-                r.getObject("finished_by",Long.class),r.getString("result_note")),
+                r.getObject("finished_by",Long.class),Set.of("CHECK_IN","SUBSTITUTE").contains(r.getString("kind"))
+                        ? null : r.getString("result_note")),
                 conf,shift,shift,"SUPERVISOR".equals(s.position()),s.venue());
-        return new Board(events,slots,targets(s));
+        var moves=db.query("""
+                SELECT m.slot_no,m.old_room,m.old_start,p.room,p.starts_at,p.ends_at
+                FROM conf_program_move m JOIN conf_program p
+                    ON m.conference_id=p.conference_id AND m.slot_no=p.slot_no
+                WHERE m.conference_id=? AND p.outcome<>'CANCELLED'
+                AND m.revision=(SELECT MAX(n.revision) FROM conf_program_move n
+                    WHERE n.conference_id=m.conference_id AND n.slot_no=m.slot_no
+                    AND ((BINARY n.old_room=BINARY ? AND n.old_start<? AND n.old_end>?)
+                      OR (BINARY n.new_room=BINARY ? AND n.new_start<? AND n.new_end>?)))
+                ORDER BY p.starts_at,m.slot_no
+                """,(r,n)->new Move(r.getString(1),r.getString(2),local(r.getTimestamp(3),zone),
+                r.getString(4),local(r.getTimestamp(5),zone),local(r.getTimestamp(6),zone)),
+                conf,s.venue(),new Timestamp(s.endsAt()),new Timestamp(s.startsAt()),
+                s.venue(),new Timestamp(s.endsAt()),new Timestamp(s.startsAt()));
+        return new Board(events,slots,targets(s),moves);
     }
 
     @Transactional
     public void post(long conf,long shift,String actor,Entry entry) {
         var s=lock(conf,shift,actor);
-        String kind=entry.kind(), subject=entry.subject().strip(), note=entry.note().strip();
+        String kind=entry.kind(), name=entry.subject().strip();
+        boolean checkIn="CHECK_IN".equals(kind), substitute="SUBSTITUTE".equals(kind);
+        String email=Objects.toString(entry.email(),"").strip().toLowerCase(Locale.ROOT);
+        if ((checkIn || substitute) && email.isBlank()) throw new ClientException("请填写邮箱");
+        String subject=checkIn ? "签到 "+entry.requestId().substring(0,8) : name;
+        String note=checkIn ? "已核验姓名与邮箱" : entry.note().strip();
+        // Only retain a request fingerprint in the event, not the attendee's name or email.
+        String fingerprint=checkIn || substitute ? cn.hutool.crypto.digest.DigestUtil.sha256Hex(
+                entry.requestId()+"\n"+email+"\n"+name+"\n"+entry.revision()) : null;
         if (subject.isBlank() || note.isBlank()) throw new ClientException("请填写事项和说明");
         Long target="HANDOFF".equals(kind) ? entry.target() : null;
         var existing=db.queryForList("""
-                SELECT kind,subject,note,target_shift FROM conf_onsite_event
+                SELECT kind,subject,note,target_shift,result_note FROM conf_onsite_event
                 WHERE conference_id=? AND shift_id=? AND request_id=?
                 """,conf,shift,entry.requestId());
         if (!existing.isEmpty()) {
             var old=existing.get(0);
             if (kind.equals(old.get("kind")) && subject.equals(old.get("subject"))
-                    && note.equals(old.get("note")) && Objects.equals(target,old.get("target_shift"))) return;
+                    && note.equals(old.get("note")) && Objects.equals(target,old.get("target_shift"))
+                    && (fingerprint==null || fingerprint.equals(old.get("result_note")))) return;
             throw new ClientException("请求编号已使用，请刷新核对记录");
         }
         String state=switch(kind) {
+            case "CHECK_IN" -> {
+                if (!"RECEPTION".equals(s.position())) throw new ClientException("仅当班接待岗可办理签到");
+                if (db.update("""
+                        UPDATE conf_registration SET checked_in_at=NOW(),revision=revision+1,changed_by=?
+                        WHERE conference_id=? AND email=? AND BINARY name=BINARY ? AND checked_in_at IS NULL
+                        AND state IN ('PAID','WAIVED','FREE')
+                        """,actor,conf,email,name)!=1) throw new ClientException("请核对姓名、邮箱、报名状态及是否已签到");
+                yield "CONFIRMED";
+            }
             case "CHECK" -> "OK";
             case "FAULT","ISSUE" -> "OPEN";
             case "HANDOFF" -> {
@@ -104,16 +142,26 @@ public class FieldService {
                     throw new ClientException("请选择同会场同组的有效接班班次");
                 yield "PENDING";
             }
-            case "PRESENTED","ABSENT" -> {
+            case "PRESENTED","ABSENT","SUBSTITUTE" -> {
                 if (!reports(s) || entry.revision()==null) throw new ClientException("当前岗位不可确认报告");
+                if (substitute && db.queryForObject("""
+                        SELECT COUNT(*) FROM conf_program p WHERE p.conference_id=? AND p.slot_no=?
+                        AND BINARY p.room=BINARY ? AND p.speaker<>? AND p.revision=?
+                        AND p.starts_at<? AND p.ends_at>? AND p.outcome='PLANNED' AND p.starts_at<=NOW()
+                        AND NOT EXISTS (SELECT 1 FROM conf_program other
+                            WHERE other.conference_id=p.conference_id AND other.slot_no<>p.slot_no
+                            AND other.outcome<>'CANCELLED' AND other.starts_at<p.ends_at AND other.ends_at>p.starts_at
+                            AND ? IN (other.speaker,other.chair,other.presented_by))
+                        """,Integer.class,conf,subject,s.venue(),email,entry.revision(),new Timestamp(s.endsAt()),
+                        new Timestamp(s.startsAt()),email)!=1) throw new ClientException("请核对场次、代讲人及其时间冲突");
                 int count=db.update("""
-                        UPDATE conf_program p SET outcome=?,presented_by=IF(?='PRESENTED',speaker,''),
+                        UPDATE conf_program p SET outcome=?,presented_by=IF(?='PRESENTED',speaker,?),
                             memo=?,revision=revision+1,changed_by=?
                         WHERE conference_id=? AND BINARY room=BINARY ? AND slot_no=? AND revision=?
                             AND outcome='PLANNED' AND starts_at<=NOW() AND starts_at<? AND ends_at>?
                             AND (paper_no='' OR EXISTS (SELECT 1 FROM conf_paper a WHERE a.conference_id=p.conference_id
                                  AND a.paper_no=p.paper_no AND a.decision='ACCEPTED'))
-                        """,kind,kind,note,actor,conf,s.venue(),subject,entry.revision(),
+                        """,kind,kind,substitute ? email : "",note,actor,conf,s.venue(),subject,entry.revision(),
                         new Timestamp(s.endsAt()),new Timestamp(s.startsAt()));
                 if (count!=1) throw new ClientException("场次尚未开始、已变更或不在值班范围，请刷新核对");
                 yield "CONFIRMED";
@@ -121,9 +169,9 @@ public class FieldService {
             default -> throw new ClientException("不支持的操作");
         };
         db.update("""
-                INSERT INTO conf_onsite_event(conference_id,shift_id,request_id,kind,subject,note,state,target_shift)
-                VALUES(?,?,?,?,?,?,?,?)
-                """,conf,shift,entry.requestId(),kind,subject,note,state,target);
+                INSERT INTO conf_onsite_event(conference_id,shift_id,request_id,kind,subject,note,state,target_shift,result_note)
+                VALUES(?,?,?,?,?,?,?,?,?)
+                """,conf,shift,entry.requestId(),kind,subject,note,state,target,fingerprint);
     }
 
     @Transactional

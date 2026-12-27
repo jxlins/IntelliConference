@@ -179,6 +179,15 @@ public class ProgramService {
                 || !previous.room().equals(row.room()) || !previous.title().equals(row.title())
                 || !previous.speaker().equalsIgnoreCase(row.speaker()) || !previous.chair().equalsIgnoreCase(row.chair())
                 || "CANCELLED".equals(previous.outcome())!="CANCELLED".equals(row.outcome()))) {
+            if (!"CANCELLED".equals(row.outcome()) && (!previous.room().equals(row.room())
+                    || !previous.start().equals(row.start()) || !previous.end().equals(row.end()))) {
+                db.update("""
+                        INSERT INTO conf_program_move(conference_id,slot_no,revision,old_room,old_start,old_end,
+                            new_room,new_start,new_end,changed_by) VALUES(?,?,?,?,?,?,?,?,?,?)
+                        """,id,row.number(),row.revision()+1,previous.room(),
+                        Timestamp.from(instant(previous.start(),meeting.zone())),Timestamp.from(instant(previous.end(),meeting.zone())),
+                        row.room(),Timestamp.from(from),Timestamp.from(until),user);
+            }
             var targets=recipients(previous);
             targets.addAll(recipients(row));
             String summary=previous.title()+" · "+previous.room()+" "+previous.start()+"–"+previous.end()+" → "

@@ -9,13 +9,14 @@ interface EventRow {
   created:string; claimedBy?:number; finishedBy?:number; result?:string
 }
 interface Slot { number:string; title:string; start:string; end:string; outcome:string; revision:number; started:boolean }
-interface Board { events:EventRow[]; slots:Slot[]; targets:Pick<Shift,'id'|'position'|'start'|'end'>[] }
+interface Board { events:EventRow[]; slots:Slot[]; targets:Pick<Shift,'id'|'position'|'start'|'end'>[]
+  moves?:{number:string;fromRoom:string;fromStart:string;toRoom:string;toStart:string;toEnd:string}[] }
 const props = defineProps<{ shift:Shift; unverified:boolean }>()
 const emit = defineEmits<{verify:[]}>()
 const url = `/api/conferences/${props.shift.conferenceId}/shifts/${props.shift.id}/field`
 const supervisor = props.shift.position === 'SUPERVISOR'
 const canReport = supervisor || props.shift.position === 'ROOM'
-const labels:Record<string,string> = { CHECK:'设备正常', FAULT:'设备故障', ISSUE:'异常上报', HANDOFF:'交班',
+const labels:Record<string,string> = { CHECK_IN:'接待签到', CHECK:'设备正常', FAULT:'设备故障', ISSUE:'异常上报', HANDOFF:'交班',
   PRESENTED:'已报告', ABSENT:'缺席', ACK:'签收交班', CLAIM:'接手异常', RESOLVE:'解决异常', PLANNED:'待确认', SUBSTITUTE:'代讲' }
 const states:Record<string,string> = { OK:'正常',OPEN:'待处理',HANDLING:'处理中',RESOLVED:'已解决',
   RECEIVED:'已签收',PENDING:'待签收',EXPIRED:'接班已失效',CONFIRMED:'已登记' }
@@ -25,7 +26,9 @@ const problem = ref('')
 const busy = ref(false)
 const sending = ref(false)
 const urgentOnly = ref(false)
-const draft = ref<{kind:string;subject:string;note:string;target?:number;event?:number;revision?:number;requestId:string}>()
+const draft = ref<{kind:string;subject:string;note:string;target?:number;event?:number;revision?:number;requestId:string;email?:string}>()
+const attendance = computed(()=>draft.value?.kind==='CHECK_IN')
+const displaySubject = computed(()=>attendance.value ? '签到 '+draft.value?.requestId.slice(0,8) : draft.value?.subject)
 const urgent = (row:EventRow) => waitingForShift(row,props.shift.id)
 const count = computed(() => board.value?.events.filter(urgent).length || 0)
 const events = computed(() => (board.value?.events || []).filter(e=>!urgentOnly.value || urgent(e))
@@ -59,6 +62,8 @@ const blocked = computed(() => {
   if (form.revision != null && (!slot.value?.started || slot.value.outcome!=='PLANNED' || form.revision!==slot.value.revision))
     return '场次已变更，请返回核对议程'
   if (form.kind==='HANDOFF' && !target.value) return '请选择有效的接班班次'
+  if (attendance.value && !form.subject.trim()) return '请填写报名姓名'
+  if ((attendance.value || form.kind==='SUBSTITUTE') && !/^[^@\s]+@[^@\s]+$/.test(form.email || '')) return '请核对邮箱'
   if (!form.event && !form.subject.trim()) return '请填写事项或设备'
   if (form.kind!=='CLAIM' && !form.note.trim()) return '请填写办理说明'
   return ''
@@ -73,7 +78,7 @@ function resetDraft() {
 }
 async function leave(done?:()=>void) {
   if (sending.value) return
-  if (draft.value && (draft.value.note || draft.value.subject || draft.value.target)) {
+  if (draft.value && (draft.value.note || draft.value.subject || draft.value.target || draft.value.email)) {
     const ok = await ElMessageBox.confirm('这次填写的内容不会保留。','放弃本次填写？',
       {confirmButtonText:'放弃填写',cancelButtonText:'继续填写'}).catch(()=>false)
     if (!ok) return
@@ -137,13 +142,13 @@ onBeforeUnmount(stop)
 function start(kind:string,subject='',event?:number,revision?:number) {
   const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
   notice.value=''
-  draft.value={ kind,subject,event,revision,note:'',requestId }
+  draft.value={ kind,subject,event,revision,note:kind==='CHECK_IN'?'已核验姓名与邮箱':'',requestId }
   focusSheet()
 }
 async function submit() {
   const form=draft.value
   if (!form || !usable() || sending.value || busy.value || !board.value || blocked.value) return
-  if ((form.revision!=null || form.kind==='HANDOFF') && !confirming.value) {
+  if ((form.revision!=null || form.kind==='HANDOFF' || attendance.value) && !confirming.value) {
     confirming.value=true
     focusSheet()
     return
@@ -153,7 +158,7 @@ async function submit() {
     if (form.event) await http.post(url+'/'+form.event,{action:form.kind,note:form.note})
     else await http.post(url,form)
     if (!usable()) return
-    notice.value = labels[form.kind] + '已登记 · ' + form.subject
+    notice.value = labels[form.kind] + '已登记 · ' + displaySubject.value
     resetDraft()
     changeArea('records')
     await refresh()
@@ -189,16 +194,24 @@ async function submit() {
       <el-alert v-if="problem" type="warning" :title="problem" :closable="false" />
       <el-alert v-if="notice" type="success" :title="notice" @close="notice=''" />
       <template v-if="board">
+        <details v-if="board.moves?.length" class="moves" open>
+          <summary>场次变更 · {{ board.moves.length }} 项</summary>
+          <p v-for="move in board.moves" :key="move.number">
+            {{ move.number }} · 原 {{ move.fromRoom }} {{ shiftTime(move.fromStart) }}<br>
+            <strong>现 {{ move.toRoom }} {{ shiftTime(move.toStart) }} 至 {{ shiftTime(move.toEnd) }}</strong>
+          </p>
+        </details>
         <div v-if="uncertain && draft" class="recheck" role="alert">
           <strong>请核对最新记录，再决定是否重试</strong>
-          <p v-for="item in board.events.filter(item => item.id===draft?.event || (item.source===shift.id && item.subject===draft?.subject)).slice(0,3)" :key="item.id">
+          <p v-for="item in board.events.filter(item => item.id===draft?.event || (item.source===shift.id && item.subject===displaySubject)).slice(0,3)" :key="item.id">
             {{ shiftTime(item.created) }} · {{ item.subject }} · {{ states[item.state] }} · {{ item.note }}
           </p>
           <p>如已登记，请返回记录。原表单保留在本页。</p>
         </div>
         <section v-if="draft && confirming" class="sheet">
-          <h3>{{ draft.kind==='HANDOFF' ? '核对接班信息' : '核对报告结果' }}</h3>
+          <h3>{{ attendance ? '核对签到信息' : draft.kind==='HANDOFF' ? '核对接班信息' : '核对报告结果' }}</h3>
           <strong>{{ draft.subject }} · {{ labels[draft.kind] }}</strong>
+          <p v-if="draft.email">{{ draft.email }}</p>
           <p v-if="draft.kind==='HANDOFF' && target">
             {{ shift.venue }} · {{ shift.team }} · #{{ target.id }} {{ positions[target.position] }}<br>
             {{ shiftTime(target.start) }} 至 {{ shiftTime(target.end) }}
@@ -216,6 +229,9 @@ async function submit() {
         <el-form v-else-if="draft" label-position="top" :disabled="sending" class="sheet" @submit.prevent>
           <h3>{{ labels[draft.kind] }}</h3>
           <p v-if="draft.event || draft.revision!=null">{{ draft.subject }} {{ draft.revision!=null ? slot?.title : '' }}</p>
+          <el-form-item v-else-if="attendance" label="报名姓名">
+            <el-input v-model.trim="draft.subject" maxlength="100" placeholder="与报名姓名一致" autocomplete="off" />
+          </el-form-item>
           <el-form-item v-else :label="subjectPrompt[draft.kind] || '事项或设备'">
             <el-input v-model.trim="draft.subject" maxlength="160" placeholder="简要填写事项名称" />
           </el-form-item>
@@ -227,7 +243,10 @@ async function submit() {
             <small v-if="target">{{ positions[target.position] }} · {{ shiftTime(target.start) }} 至 {{ shiftTime(target.end) }}</small>
             <small v-if="!board.targets.length">暂无符合条件的接班班次，请联系排班人员。</small>
           </el-form-item>
-          <el-form-item v-if="draft.kind!=='CLAIM'" :label="draft.revision!=null ? '主持人确认依据' : '办理说明'">
+          <el-form-item v-if="attendance || draft.kind==='SUBSTITUTE'" :label="attendance?'报名邮箱':'实际代讲人邮箱'">
+            <el-input v-model.trim="draft.email" type="email" maxlength="150" autocomplete="off" placeholder="核对邮箱" />
+          </el-form-item>
+          <el-form-item v-if="draft.kind!=='CLAIM' && !attendance" :label="draft.revision!=null ? '主持人确认依据' : '办理说明'">
             <el-input type="textarea" v-model.trim="draft.note" :rows="4" maxlength="500" show-word-limit :placeholder="notePrompt[draft.kind]" />
           </el-form-item>
           <small>请勿填写私人联系方式、密码等敏感内容。切到后台或离开页面会清除表单。</small>
@@ -235,11 +254,12 @@ async function submit() {
           <div class="grid">
             <el-button :disabled="sending" @click="leave()">返回记录</el-button>
             <el-button type="primary" :loading="sending" :disabled="!!blocked || busy" @click="submit">
-              {{ draft.revision!=null || draft.kind==='HANDOFF' ? '下一步核对' : uncertain ? '核对后重试' : '确认提交' }}
+              {{ draft.revision!=null || draft.kind==='HANDOFF' || attendance ? '下一步核对' : uncertain ? '核对后重试' : '确认提交' }}
             </el-button>
           </div>
         </el-form>
         <template v-else>
+          <el-button v-if="shift.position==='RECEPTION'" type="primary" @click="start('CHECK_IN')">接待签到</el-button>
           <div class="grid">
             <el-button @click="start('CHECK')">设备正常</el-button>
             <el-button type="warning" plain @click="start('FAULT')">设备故障</el-button>
@@ -251,7 +271,7 @@ async function submit() {
             <button :aria-pressed="area==='records'" @click="changeArea('records')">记录与交班 · {{ count }}</button>
           </div>
           <section v-if="canReport && area==='reports'">
-            <p>开场后按主持人确认的结果登记。代讲或纠错请联系议程管理员。</p>
+            <p>开场后按主持人确认的结果登记。代讲请核对实际报告人邮箱，纠错请联系议程管理员。</p>
             <p v-if="!board.slots.length">本班次暂无匹配场次，请核对会场名称。</p>
             <article v-for="slot in board.slots" :key="slot.number">
               <small>{{ shiftTime(slot.start) }} · {{ slot.number }} · {{ labels[slot.outcome] }}</small>
@@ -260,6 +280,7 @@ async function submit() {
               <div v-if="slot.started && slot.outcome==='PLANNED'" class="grid">
                 <el-button type="primary" @click="start('PRESENTED',slot.number,undefined,slot.revision)">已报告</el-button>
                 <el-button @click="start('ABSENT',slot.number,undefined,slot.revision)">缺席</el-button>
+                <el-button @click="start('SUBSTITUTE',slot.number,undefined,slot.revision)">代讲</el-button>
               </div>
             </article>
           </section>
@@ -303,6 +324,8 @@ small { color:#56718a }
 article,.sheet { padding:14px; border:1px solid #d9e4ec; border-radius:12px; margin:10px 0 }
 section { margin-top:20px }
 .field { --el-color-primary:#087568 }
+.moves { background:#fff5df; color:#734712; padding:12px; margin:10px 0; border-radius:10px }
+.moves summary { cursor:pointer; font-weight:600 }
 .tabs { margin-top:18px }
 .tabs button { border:0; color:#294765; border-radius:9px; background:#edf2f7; font:inherit; font-size:14px; min-height:46px; cursor:pointer }
 .tabs [aria-pressed=true] { color:white; background:#087568 }

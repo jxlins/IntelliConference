@@ -219,6 +219,48 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> field.post(30,boss,"3",new Entry("fixture-report02","ABSENT","A1","changed",null,1)));
         login("90");
         assertTrue(field.board(30,id,"90").events().stream().anyMatch(e->"fixed".equals(e.result())));
+        var guest = new Entry("field-checkin-01","CHECK_IN","Guest","verified",null,null,"guest@example.org");
+        assertThrows(ClientException.class, () -> field.post(30,id,"90",guest));
+        login("1");
+        db.update("INSERT INTO sys_user(id,username,password,email,del_flag) VALUES(91,'desk91','demo','desk@example.org',0)");
+        shifts.assign(30,"1",new Assignment("desk91","Desk","RECEPTION","Hall",start,end,"registration",null));
+        var desk=shifts.mine("91").get(0).id();
+        db.update("""
+                INSERT INTO conf_registration(conference_id,email,name,state,currency,amount,revision,changed_by)
+                VALUES(30,'guest@example.org','Guest','FREE','CNY',0,1,'1'),(31,'guest@example.org','Guest','FREE','CNY',0,1,'1')
+                """);
+        login("91");
+        assertThrows(ClientException.class, () -> field.post(31,desk,"91",guest));
+        assertThrows(ClientException.class, () -> field.post(30,desk,"91",
+                new Entry("field-wrong-name","CHECK_IN","Other","verified",null,null,guest.email())));
+        field.post(30,desk,"91",guest);
+        field.post(30,desk,"91",guest);
+        assertThrows(ClientException.class, () -> field.post(30,desk,"91",
+                new Entry("field-checkin-02","CHECK_IN","Guest","verified",null,null,guest.email())));
+        assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM conf_registration WHERE checked_in_at IS NOT NULL AND email='guest@example.org'",Integer.class));
+        assertFalse(field.board(30,desk,"91").toString().contains("guest@example.org"));
+        var manager=new ProgramService(db,new ConferenceMemberRoleServiceImpl(mapper(ConferenceMapper.class),
+                mapper(ConfMemberRoleMapper.class)),new ProgramReadiness(db));
+        login("1");
+        var topic=new ProgramService.Slot("M1","Move","Hall","prev@example.org","host@example.org","",start,start.plusMinutes(2),
+                List.of(),"PLANNED","","",0);
+        manager.save(30,"1",topic);
+        manager.save(30,"1",new ProgramService.Slot("M1","Move","Other",topic.speaker(),topic.chair(),"",start,topic.end(),
+                List.of(),"PLANNED","","",1));
+        var substitute=new Entry("field-substitute","SUBSTITUTE","M1","verified",null,2,"alt@example.org");
+        login("3");
+        assertEquals("Other",field.board(30,boss,"3").moves().get(0).toRoom());
+        assertThrows(ClientException.class, () -> field.post(30,boss,"3",substitute));
+        login("4");
+        assertEquals(1,field.board(30,other,"4").moves().size());
+        assertThrows(ClientException.class, () -> field.post(30,other,"4",
+                new Entry("field-old-version","SUBSTITUTE","M1","verified",null,1,substitute.email())));
+        field.post(30,other,"4",substitute);
+        field.post(30,other,"4",substitute);
+        assertThrows(ClientException.class, () -> field.post(30,other,"4",
+                new Entry("field-substitute","SUBSTITUTE","M1","verified",null,2,"different@example.org")));
+        assertEquals(substitute.email(),db.queryForObject("SELECT presented_by FROM conf_program WHERE conference_id=30 AND slot_no='M1'",String.class));
+        login("90");
     }
 
     private void verifyShifts(ConferenceMemberRoleServiceImpl members) {
