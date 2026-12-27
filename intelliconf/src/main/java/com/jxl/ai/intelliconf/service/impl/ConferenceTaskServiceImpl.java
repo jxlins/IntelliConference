@@ -1149,6 +1149,13 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                         || (EvidenceCheck.chairCheck(task)
                             && java.util.Objects.equals(task.getPrincipalUserId(),parseLongSafely(currentUserId))
                             && memberRoleService.hasRole(conferenceId,currentUserId,"GENERAL_CHAIR")), unfinished);
+            if ("FINAL_READINESS_CHECK".equals(task.getTaskCode())) {
+                String issue=taskGate.programIssue(conferenceId,task.getTaskCode());
+                if (issue!=null) {
+                    result.setCanComplete(false);
+                    result.setMessage(issue+"。请在议程与现场核对筹备缺口。");
+                }
+            }
             if (EvidenceCheck.CLOSE.equals(task.getTaskCode())) {
                 String issue=taskGate.paperIssue(conferenceId);
                 if (issue!=null) {

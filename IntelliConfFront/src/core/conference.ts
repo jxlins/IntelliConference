@@ -29,6 +29,7 @@ export async function resolveConference(shortName: string) {
     id,
     title: String(data.data.title || shortName),
     staffManager: data.data.staffManager === true,
+    shiftManager: data.data.shiftManager === true,
     access: data.data.dataAccess as DataAccess | undefined,
     archived: data.data.currentState === 'ARCHIVED',
   }

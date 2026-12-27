@@ -56,7 +56,8 @@ final class TeamRehearsal {
         members=new ConferenceMemberRoleServiceImpl(conference,roles);
         var permissions=new ConferencePermissionServiceImpl(conference);
         reviews=new ReviewFlow(db,members,tasks);
-        var gate=new TaskGate(new RegistrationService(db,members),tasks,mapper(ConferenceMailAccountMapper.class)) {
+        var readiness=new ProgramReadiness(db);
+        var gate=new TaskGate(new RegistrationService(db,members),tasks,mapper(ConferenceMailAccountMapper.class),readiness) {
             @Override public void check(ConfTaskDO row,Date instant) {
                 // Only advance the scheduling check, never skip evidence, dependency or permission checks.
                 super.check(row,afterMeeting ? Date.from(now.plusDays(60).atZone(zone).toInstant()) : instant);
@@ -99,7 +100,7 @@ final class TeamRehearsal {
     }
 
     private void record(String kind,long account) {
-        records.save(1L,as(account),new Operations.Entry(kind,kind,"Demo "+kind,"CONFIRMED","","",null,null,
+        records.save(1L,as(account),new Operations.Entry(kind,kind,"Demo "+kind,"CONFIRMED","","VENUE".equals(kind)?"B":"",null,null,
                 "CNY",java.math.BigDecimal.ZERO,"sample receipt",0));
     }
 
@@ -167,12 +168,29 @@ final class TeamRehearsal {
         collaboration.change(1L,rehearsal,as(5),new Collaboration.Command(null,0,"CREATE","Audio",6L,"Test audio",""));
         var item=collaboration.board(1L,null,as(6)).items().get(0);
         collaboration.change(1L,rehearsal,as(6),new Collaboration.Command(item.key(),1,"DONE","",null,"Audio checked",""));
-        var agenda=new ProgramService(db,members);
+        var agenda=new ProgramService(db,members,new ProgramReadiness(db));
         var start=now.minusMinutes(20);
         for (int i=0;i<2;i++) agenda.save(1,as(4),new ProgramService.Slot("S1","Talk",i==0 ? "A":"B",
                 "speaker@example.org","host@example.org","",start,now.plusMinutes(30),List.of(),
                 "PLANNED","","",i));
         assertEquals(1,agenda.get(1,as(4)).slots().size());
+        var checks=new ProgramReadiness(db);
+        assertNotNull(checks.issue(1L,"FINAL_READINESS_CHECK"));
+        var roster=new ShiftService(db,members);
+        roster.assign(1,as(5),new ShiftService.Assignment("team10","AV","ROOM","B",
+                now.minusHours(1),now.plusMinutes(10),"first",null));
+        roster.assign(1,as(5),new ShiftService.Assignment("team11","AV","SUPERVISOR","B",
+                now.plusMinutes(11),now.plusHours(1),"gap",null));
+        assertNotNull(checks.issue(1L,"VOLUNTEER_ROTA"));
+        roster.assign(1,as(5),new ShiftService.Assignment("team11","AV","SUPERVISOR","B",
+                now.plusMinutes(10),now.plusHours(1),"handover",roster.mine(as(11)).get(0).id()));
+        assertNull(checks.issue(1L,"FINAL_READINESS_CHECK"));
+        roster.revoke(1,roster.mine(as(11)).get(0).id(),as(5));
+        assertNotNull(checks.issue(1L,"FINAL_READINESS_CHECK"));
+        roster.revoke(1,roster.mine(as(10)).get(0).id(),as(5));
+        for (int i=10;i<=11;i++) roster.assign(1,as(5),new ShiftService.Assignment("team"+i,"AV",
+                i==10 ? "ROOM":"SUPERVISOR","B",now.minusHours(1),now.plusHours(1),"Check room",null));
+        assertNull(checks.issue(1L,"FINAL_READINESS_CHECK"));
         boolean held=false;
         for (long id:ids) {
             var row=tasks.selectById(id);
@@ -214,8 +232,6 @@ final class TeamRehearsal {
     private void runOnsite() {
         var roster=new ShiftService(db,members);
         var field=new FieldService(db,roster);
-        for (int i=10;i<=11;i++) roster.assign(1,as(5),new ShiftService.Assignment("team"+i,"AV",
-                i==10 ? "ROOM":"SUPERVISOR","B",now.minusHours(1),now.plusHours(1),"Check room",null));
         long staffShift=roster.mine(as(10)).get(0).id();
         long supervisor=roster.mine(as(11)).get(0).id();
         assertThrows(ClientException.class,()->field.board(1,staffShift,as(12)));

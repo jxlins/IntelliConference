@@ -3,6 +3,7 @@ package com.jxl.ai.intelliconf.core.workflow;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import com.jxl.ai.intelliconf.core.data.RegistrationService.Coverage;
+import com.jxl.ai.intelliconf.core.data.ProgramReadiness;
 import com.jxl.ai.intelliconf.dao.entity.ConfTaskDO;
 import com.jxl.ai.intelliconf.dao.entity.ConferenceMailAccountDO;
 import com.jxl.ai.intelliconf.dao.mapper.ConfTaskMapper;
@@ -40,6 +41,11 @@ public class TaskGate {
     public boolean usesLedger(Long id) { return registrations.configured(id); }
 
     private final ConferenceMailAccountMapper accounts;
+    private final ProgramReadiness readiness;
+
+    public String programIssue(Long id,String code) {
+        return ProgramReadiness.TASKS.contains(code) ? readiness.issue(id,code) : null;
+    }
 
     // Only hard prerequisites belong here. Stages may overlap.
     private static final Map<String,String> RECORDS = Map.of(
@@ -87,6 +93,8 @@ public class TaskGate {
             if (issue!=null) throw new ClientException(issue);
         }
         Long id=task.getConferenceId();
+        String programIssue=programIssue(id,task.getTaskCode());
+        if (programIssue!=null) throw new ClientException(programIssue);
         if (Set.of("PUBLISH_PROCEEDINGS","CLOSE_CONFERENCE_PROJECT").contains(task.getTaskCode())) {
             String issue=paperIssue(id);
             if (issue!=null) throw new ClientException(issue);

@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS conf_paper_presenter (
+    conference_id BIGINT NOT NULL,
+    paper_no VARCHAR(80) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+    revision INT NOT NULL,
+    email VARCHAR(150) NOT NULL,
+    evidence VARCHAR(300) NOT NULL,
+    changed_by VARCHAR(100) NOT NULL,
+    changed_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (conference_id,paper_no,revision),
+    FOREIGN KEY (conference_id,paper_no) REFERENCES conf_paper(conference_id,paper_no)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

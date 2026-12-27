@@ -12,6 +12,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/conferences/{id}/program")
 public class ProgramController {
     private final ProgramService program;
+    @PostMapping("/presenter")
+    public Result<Void> presenter(@PathVariable long id,@Valid @RequestBody ProgramService.Presenter entry) {
+        program.confirm(id,UserContext.getUserId(),entry);
+        return Results.success();
+    }
     @GetMapping
     public Result<ProgramService.Agenda> agenda(@PathVariable long id) {
         return Results.success(program.get(id,UserContext.getUserId()));

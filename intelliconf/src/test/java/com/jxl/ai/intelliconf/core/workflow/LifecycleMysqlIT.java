@@ -6,6 +6,7 @@ import com.jxl.ai.intelliconf.core.data.ResultBatches;
 import com.jxl.ai.intelliconf.core.data.PaperExceptions;
 import com.jxl.ai.intelliconf.core.data.PaperProgress;
 import com.jxl.ai.intelliconf.core.data.ProgramService;
+import com.jxl.ai.intelliconf.core.data.ProgramReadiness;
 import com.jxl.ai.intelliconf.core.data.RegistrationService;
 import com.jxl.ai.intelliconf.core.data.ShiftService;
 import com.jxl.ai.intelliconf.core.data.FieldService;
@@ -341,7 +342,8 @@ class LifecycleMysqlIT {
         var redis = mock(StringRedisTemplate.class, RETURNS_DEEP_STUBS);
         var registrations = new com.jxl.ai.intelliconf.core.data.RegistrationService(db,members);
         var reviews = new ReviewFlow(db,members,tasks);
-        var taskGate = new TaskGate(registrations,tasks,mapper(ConferenceMailAccountMapper.class));
+        var readiness = new ProgramReadiness(db);
+        var taskGate = new TaskGate(registrations,tasks,mapper(ConferenceMailAccountMapper.class),readiness);
         var service = new ConferenceTaskServiceImpl(taskGate,
                 mapper(ConfTaskMailPlanMapper.class), null, tasks, mapper(ConfTaskDefMapper.class), stages,
                 mapper(ConfStageDefMapper.class), conference, null, null, mapper(ConfTaskAttachmentMapper.class),
@@ -903,8 +905,38 @@ class LifecycleMysqlIT {
         assertThrows(ClientException.class, () -> papers.importRows(2L,"1",withdrawal,true));
         assertEquals(results,papers.list(2L,"1"));
         assertTrue(registrations.gaps(2).isEmpty());
-        var program = new ProgramService(db,members);
+        var program = new ProgramService(db,members,readiness);
         var sessionStart = java.time.LocalDateTime.parse("2027-06-01T10:00");
+        var presenter = new ProgramService.Presenter("P1",paid.email(),"confirmation",0);
+        assertEquals(2,program.get(2L,"1").checks().papers().size());
+        assertTrue(program.get(2L,"3").checks().papers().get(0).authors().isEmpty());
+        assertNotNull(readiness.issue(2L,"CONFIRM_PRESENTER_LIST"));
+        login("3");
+        assertThrows(ClientException.class, () -> program.confirm(2L,"3",presenter));
+        login("4");
+        assertThrows(ClientException.class, () -> program.confirm(1L,"4",presenter));
+        program.confirm(2L,"4",presenter);
+        assertThrows(ClientException.class, () -> program.confirm(2L,"4",presenter));
+        assertThrows(ClientException.class, () -> program.confirm(2L,"4",new ProgramService.Presenter("P3",paid.email(),"withdrawn",0)));
+        program.confirm(2L,"4",new ProgramService.Presenter("P2",paid.email(),"confirmation",0));
+        assertNull(readiness.issue(2L,"CONFIRM_PRESENTER_LIST"));
+        var slotOne=new ProgramService.Slot("S5","Paper one","A",paid.email(),"chair@example.org","P1",
+                sessionStart.plusMinutes(15),sessionStart.plusMinutes(30),List.of(),"PLANNED","","",0);
+        program.save(2L,"4",slotOne);
+        assertTrue(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM").contains("未排期"));
+        var slotTwo=new ProgramService.Slot("S6","Paper two","A",paid.email(),"chair@example.org","P2",
+                sessionStart,sessionStart.plusMinutes(15),List.of(),"PLANNED","","",0);
+        program.save(2L,"4",slotTwo);
+        assertTrue(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM").contains("会场"));
+        login("1");
+        records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry("VENUE","V2","Room A",
+                "CONFIRMED","","A",null,null,"CNY",java.math.BigDecimal.ZERO,"verified",0));
+        assertNull(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM"));
+        assertThrows(ClientException.class, () -> program.save(2L,"1",new ProgramService.Slot("S7","Duplicate","B",
+                paid.email(),"chair@example.org","P2",sessionStart.plusHours(1),sessionStart.plusHours(2),List.of(),"PLANNED","","",0)));
+        program.confirm(2L,"1",new ProgramService.Presenter("P2","alternate@example.org","replacement",1));
+        assertTrue(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM").contains("不一致"));
+        program.confirm(2L,"1",new ProgramService.Presenter("P2",paid.email(),"restored",2));
         var withdrawnSlot = new ProgramService.Slot("S3","Talk","A",paid.email(),
                 "chair@example.org","P3",sessionStart,sessionStart.plusMinutes(15),List.of(),"PLANNED","","",0);
         var rejected = assertThrows(ClientException.class, () -> program.save(2L,"1",withdrawnSlot));
@@ -927,6 +959,11 @@ class LifecycleMysqlIT {
         registrations.save(2,"1",new com.jxl.ai.intelliconf.core.data.RegistrationService.Registration(
                 paid.email(),"Demo","REFUNDED","USD",paid.amount(),"refund",paid.papers(),2,null));
         assertEquals(expectedGaps,registrations.gaps(2));
+        assertTrue(readiness.issue(2L,"PUBLISH_FINAL_PROGRAM").contains("注册"));
+        for (var slot : List.of(slotOne,slotTwo)) {
+            program.save(2L,"1",new ProgramService.Slot(slot.number(),slot.title(),slot.room(),slot.speaker(),
+                    slot.chair(),slot.paper(),slot.start(),slot.end(),List.of(),"CANCELLED","","reschedule",1));
+        }
         for (var code : List.of("PUBLISH_PROCEEDINGS","CLOSE_CONFERENCE_PROJECT")) {
             var downstream = ConfTaskDO.builder().conferenceId(2L).taskCode(code).build();
             assertTrue(assertThrows(ClientException.class, () -> taskGate.check(downstream,new java.util.Date()))
@@ -969,8 +1006,8 @@ class LifecycleMysqlIT {
         assertEquals("COMPLETED",service.completeTask(2L,rights,"1",handoffCmd).getTaskStatus());
         assertEquals(1,registrations.reminders(2).size());
         assertEquals("CANCELLED",program.get(2L,"1").slots().get(0).outcome());
-        assertEquals(List.of("S4"),program.get(2L,"1").withdrawnSlots());
-        assertEquals(2,program.get(2L,"1").changes().get(0).recipients().size());
+        assertTrue(program.get(2L,"1").withdrawnSlots().containsAll(List.of("S4","S6")));
+        assertEquals(2,program.get(2L,"1").changes().stream().filter(c -> c.number().equals("S4")).findFirst().orElseThrow().recipients().size());
         assertEquals(List.of("P1"),registrations.ledger(2,"1").rows().stream()
                 .filter(r -> r.email().equals(paid.email())).findFirst().orElseThrow().papers());
         assertEquals(mixed.items().size(),db.queryForObject("SELECT COUNT(*) FROM conf_task WHERE conference_id=2 AND task_status<>'CANCELLED'",Integer.class));
@@ -1057,6 +1094,7 @@ class LifecycleMysqlIT {
             }
         }
         assertEquals("ARCHIVED",conference.selectById(2L).getCurrentState());
+        assertThrows(ClientException.class, () -> program.confirm(2L,"1",presenter));
         assertFalse(progress.view(2L,"1").editable());
         assertThrows(ClientException.class, () -> progress.record(2L,"1",new PaperProgress.Update("P1","FINAL",false,"closed",3)));
         verifyShifts(members);

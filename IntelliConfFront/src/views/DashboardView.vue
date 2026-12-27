@@ -1223,7 +1223,9 @@ onBeforeUnmount(() => { clearInterval(clockTimer) })
           </el-button>
           <el-button v-if="conferenceInfo?.organizer && ['REGISTRATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Registration',confId,{fromTask:activeTask.taskId}))">注册与签到</el-button>
-          <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
+          <el-button v-if="conferenceInfo?.dataAccess?.programRead && ['CONFIRM_PRESENTER_LIST','SCHEDULE_TECHNICAL_SESSIONS','CONFIRM_VENUE_AND_ROOMS','CHECK_PROGRAM_CONFLICTS','PUBLISH_FINAL_PROGRAM','VOLUNTEER_ROTA','FINAL_READINESS_CHECK'].includes(activeTask.taskCode)"
+            @click="router.push(conferenceLocation('Program',confId,{panel:'checks',fromTask:activeTask.taskId}))">核对议程与岗位</el-button>
+          <el-button v-else-if="conferenceInfo?.dataAccess?.programRead && ['CONFERENCE_PREPARATION','CONFERENCE_DAYS','POST_CONFERENCE'].includes(activeTask.stageCode)"
             @click="router.push(conferenceLocation('Program',confId,{fromTask:activeTask.taskId}))">议程与现场</el-button>
           <ReviewPanel v-if="conferenceInfo && (conferenceInfo.staffManager || canExecute || activeTask.canReview)" :key="'review-'+activeTask.taskId" :conference-id="conferenceInfo.id"
             :task-id="activeTask.taskId" :requires-review="!!activeTask.requiresSubmission"

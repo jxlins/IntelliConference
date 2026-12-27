@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import BusinessHeader from './BusinessHeader.vue'
+import ProgramChecks from './ProgramChecks.vue'
+import ShiftRoster from './ShiftRoster.vue'
+import type { Checks, PlannedPaper } from './programChecks'
 import RecordFilters from './RecordFilters.vue'
 import { matches, useCompactTable } from './listView'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getConferenceId } from '../../router/navigation'
+import { conferenceLocation, getConferenceId } from '../../router/navigation'
 import { resolveConference, type DataAccess } from '../conference'
 import http from '../workflowHttp'
 
@@ -14,7 +17,7 @@ interface Slot {
   start:string; end:string; audience:string[]; outcome:string; presenter:string; memo:string; revision:number
 }
 interface Change { number:string; revision:number; summary:string; recipients:string[] }
-interface Agenda { slots:Slot[]; changes:Change[]; attendance:string[]; zone:string; archived:boolean; withdrawnSlots?:string[] }
+interface Agenda { slots:Slot[]; changes:Change[]; attendance:string[]; zone:string; archived:boolean; withdrawnSlots?:string[]; checks?:Checks }
 const states:Record<string,string> = { PLANNED:'计划中',PRESENTED:'本人报告',SUBSTITUTE:'代讲',ABSENT:'缺席',CANCELLED:'取消' }
 const route = useRoute()
 const compact = useCompactTable()
@@ -28,7 +31,8 @@ const search = ref('')
 const room = ref('')
 const day = ref('')
 const access = ref<DataAccess>()
-const tab = ref(route.query.panel === 'delivery' ? 'delivery' : 'schedule')
+const tab = ref(route.query.panel === 'delivery' ? 'delivery' : route.query.panel==='checks' ? 'checks' : 'schedule')
+const shiftManager = ref(false)
 const busy = ref(false)
 const error = ref('')
 const slots = computed(() => agenda.value?.slots || [])
@@ -46,6 +50,14 @@ function open(row?:Slot) {
     audience:[],outcome:'PLANNED',presenter:'',memo:'',revision:0 }
   audience.value = edit.value.audience.join(';')
 }
+function schedule(paper:PlannedPaper) {
+  const currentSlot = slots.value.find(s=>s.number===paper.slot)
+  open(currentSlot)
+  if (!edit.value || !paper.email) return
+  edit.value.paper=paper.number
+  edit.value.speaker=paper.email
+  if (!currentSlot) edit.value.title=paper.title.slice(0,255)
+}
 async function load() {
   busy.value = true
   error.value = ''
@@ -55,9 +67,11 @@ async function load() {
     const context = await resolveConference(key)
     id.value = context.id
     access.value = context.access
+    shiftManager.value = context.shiftManager
     if (!access.value?.programRead) throw new Error('无权查看会议议程')
     if (!access.value.owner && tab.value === 'changes') tab.value = 'schedule'
     agenda.value = (await http.get(`/api/conferences/${id.value}/program`)).data.data
+    if (tab.value==='checks' && !agenda.value?.checks) tab.value='schedule'
   } catch(e:any) { error.value = message(e) }
   finally { busy.value = false }
 }
@@ -142,6 +156,17 @@ onMounted(load)
           <el-table-column v-if="access?.programWrite && !agenda.archived" fixed="right" width="115"><template #default="{row}"><el-button link type="primary" @click="open(row)">调整 / 登记</el-button></template></el-table-column>
         </el-table>
       </el-tab-pane>
+      <el-tab-pane v-if="agenda.checks && id" label="筹备核对" name="checks">
+        <ProgramChecks :checks="agenda.checks" :api="'/api/conferences/'+id+'/program'"
+          :editable="!!access?.programWrite && !agenda.archived" :paper-read="!!access?.paperRead"
+          @schedule="schedule" @saved="load">
+          <el-space wrap>
+            <router-link v-if="access?.operations?.includes('VENUE') && agenda.checks.venueRequired"
+              :to="conferenceLocation('Operations',key,{kind:'VENUE',fromTask:route.query.fromTask})">核对场地台账</router-link>
+            <ShiftRoster v-if="shiftManager" :conference-id="id" :zone="agenda.zone" :archived="agenda.archived" @changed="load" />
+          </el-space>
+        </ProgramChecks>
+      </el-tab-pane>
       <el-tab-pane v-if="access?.owner" label="变更通知" name="changes">
         <p>只通知变更前后登记的报告人、主持人和本场听众。每版仅可发起一次，发送前请核对地址。</p>
         <article v-for="c in agenda.changes" :key="c.number+'-'+c.revision">
@@ -162,8 +187,13 @@ onMounted(load)
     <el-drawer :model-value="!!edit" size="min(540px,100vw)" title="场次安排与现场确认" @close="edit=undefined">
       <el-form v-if="edit" label-position="top">
         <el-form-item label="场次编号"><el-input v-model="edit.number" :disabled="edit.revision>0" maxlength="64" /></el-form-item>
-        <el-form-item label="标题"><el-input v-model="edit.title" /></el-form-item>
-        <el-form-item label="会场 / 线上会议室"><el-input v-model="edit.room" /></el-form-item>
+        <el-form-item label="标题"><el-input v-model="edit.title" maxlength="255" /></el-form-item>
+        <el-form-item label="会场 / 线上会议室">
+          <el-select v-if="agenda?.checks?.rooms.length" v-model="edit.room" filterable allow-create default-first-option placeholder="选择已确认会场或输入名称">
+            <el-option v-for="r in agenda.checks.rooms" :key="r" :label="r" :value="r" />
+          </el-select>
+          <el-input v-else v-model="edit.room" />
+        </el-form-item>
         <el-form-item :label="'起止时间 · '+agenda?.zone">
           <el-date-picker v-model="edit.start" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="开始" />
           <el-date-picker v-model="edit.end" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="结束" />

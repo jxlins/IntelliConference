@@ -68,6 +68,18 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
       await wait(() => get('.record-filters [role=status]')?.innerText.includes('0 / 2'),'combined outcome and keyword')
       await click('重置筛选')
       await wait(() => get('.record-filters [role=status]')?.innerText.includes('2 / 2'),'reset combined filters')
+      get('#tab-checks').click()
+      await wait(()=>button('确认报告人') && get('.preparation')?.innerText.includes('待补齐班次'),'schedule gaps')
+      if (!button('安排场次')?.disabled) throw Error('unconfirmed presenter')
+      await click('确认报告人')
+      await wait(()=>button('保存报告人')?.disabled,'presenter evidence')
+      input('.speaker-form input[placeholder="确认回执编号"]','speaker-proof')
+      await click('保存报告人')
+      await wait(()=>get('.preparation')?.innerText.includes('speaker-proof'),'confirmed presenter')
+      await click('安排场次')
+      await wait(()=>button('保存场次'),'slot editor')
+      const fields=Array.from(doc().querySelectorAll('.el-drawer input'),item=>item.value)
+      if (!['P-03','自动填入标题','demo@example.invalid'].every(value=>fields.includes(value))) throw Error('paper to slot')
     }
     if (page === 'operations' && get('.business-page').innerText.includes('其他分类的记录')) throw Error('ledger category')
     if (page === 'conference-committee-init') {
@@ -104,6 +116,9 @@ export function businessFixture(path) {
   }]}
   const role = {roleDefId:1,roleCode:'PROGRAM_CHAIR',roleName:'程序委员会主席',committeeName:'程序委员会',isRequired:1}
   if (path.endsWith('/program')) return {
+    checks:{submissions:true,signed:true,staffRequired:true,venueRequired:true,slots:2,rooms:['会场0'],
+      unconfirmed:['会场1'],unstaffed:['S0'],conflicts:[],papers:[{number:'P-03',title:'自动填入标题',
+        authors:[person.email],revision:0,email:null,slot:null,registered:false,exception:false,matches:false}]},
     zone:'Asia/Shanghai', attendance:[],changes:[],slots:['主题报告','圆桌讨论'].map((title,i)=>({
       title,number:'S'+i,room:'会场'+i,paper:'P-0'+(i+1),chair:'主持人',speaker:'报告人',
       start:'2027-06-01T09:00:00',end:'2027-06-01T10:00:00',outcome:'PLANNED',

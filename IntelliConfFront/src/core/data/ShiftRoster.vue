@@ -5,7 +5,13 @@ import { matches } from './listView'
 import http from '../workflowHttp'
 import { positions, states, shiftTime, type Shift } from './shifts'
 
-const props = defineProps<{conferenceId:number; zone:string; archived:boolean}>()
+const props = defineProps<{conferenceId:number|string; zone:string; archived:boolean}>()
+const emit = defineEmits<{changed:[]}>()
+let changed=false
+function afterClose() {
+  if (changed) emit('changed')
+  changed=false
+}
 const url = `/api/conferences/${props.conferenceId}/shifts`
 const opened = ref(false)
 const busy = ref(false)
@@ -53,6 +59,7 @@ async function save() {
   busy.value = true
   try {
     await http.post(url,entry)
+    changed=true
     form.value = undefined
     reset()
     ElMessage.success('排班已保存')
@@ -66,6 +73,7 @@ async function revoke(row:Shift) {
   busy.value = true
   try {
     await http.put(url+'/'+row.id+'/revoke')
+    changed=true
     await load()
   } catch (e:any) { ElMessage.error(e.response?.data?.message || '撤销失败，请刷新') }
   finally { busy.value = false }
@@ -73,7 +81,7 @@ async function revoke(row:Shift) {
 </script>
 <template>
   <el-button @click="opened=true; form=undefined; load()">现场排班</el-button>
-  <el-drawer v-model="opened" title="现场岗位与志愿者" size="min(720px,100vw)" append-to-body destroy-on-close>
+  <el-drawer v-model="opened" title="现场岗位与志愿者" size="min(720px,100vw)" append-to-body destroy-on-close @closed="afterClose">
     <section v-loading="busy" class="roster">
       <p>时间按 {{ zone }} 填写。人员需已有系统账号，岗位不授予会议管理权限。</p>
       <el-alert v-if="problem" type="warning" :title="problem" :closable="false" />

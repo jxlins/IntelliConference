@@ -28,7 +28,7 @@ const conferences = ['A', 'B'].map((shortName, i) => ({
   currentState:'PREPARING', meetingZone:'Asia/Shanghai',
   organizer: !i, setupStatus: 'TASK_GENERATED', startTime: dateAfter(i ? -12 : 7),
   endTime: dateAfter(i ? -10 : 9), city: i ? '苏州' : '杭州',
-  dataAccess: { owner:!i, operations: i ? [] : ['VENUE'], programRead: !i, paperRead: !i },
+  dataAccess: { owner:!i, operations: i ? [] : ['VENUE'], programRead: !i, programWrite: !i, paperRead: !i },
 }))
 const tasks = [
   {taskName:'核对主旨报告人',personalState:'ASSIGNED',taskStatus:'REJECTED',reviewComment:'请补充报告题目',days:-1},
@@ -242,6 +242,7 @@ let missingRegistrations = true
 let paperMark
 let receipt, withdrawn
 let rightsApproved
+let speakerConfirmed
 let field
 let lifecycle
 let pending
@@ -270,6 +271,17 @@ const server = createServer((req, res) => {
       return res.end(JSON.stringify({code:valid ? '0' : '1',data:null}))
     }
     if (lifecycle(req,res,path)) return
+    if (path === '/api/conferences/1/program/presenter' && req.method === 'POST') {
+      let body=''
+      req.on('data',chunk=>{body+=chunk})
+      req.on('end',()=>{
+        const input=JSON.parse(body)
+        speakerConfirmed=input.number==='P-03' && input.email==='demo@example.invalid'
+          && input.revision===0 && input.evidence==='speaker-proof'
+        res.end(JSON.stringify({code:speakerConfirmed?'0':'1',data:null}))
+      })
+      return
+    }
     if (path === '/api/conferences/1/papers/exceptions' && req.method==='POST') {
       let body=''
       req.on('data',chunk => { body += chunk })
@@ -306,6 +318,9 @@ const server = createServer((req, res) => {
       return
     }
     const fixture = businessFixture(path) || toolFixture(path)
+    if (path==='/api/conferences/1/program' && speakerConfirmed) {
+      Object.assign(fixture.checks.papers[0],{email:'demo@example.invalid',revision:1,evidence:'speaker-proof',registered:true})
+    }
     if (path === '/api/conferences/1/papers/progress' && paperMark) fixture.rows[0].marks.FINAL = paperMark
     if (path === '/api/conferences/1/papers/progress' && receipt) {
       fixture.batches[0].receipt = receipt
@@ -421,6 +436,7 @@ try {
     receipt = undefined
     withdrawn = false
     rightsApproved = false
+    speakerConfirmed = false
     const profile = mkdtempSync(join(tmpdir(), 'intelli-nav-'))
     try {
       const { stdout } = await promisify(execFile)(process.env.CHROME || 'chrome', [

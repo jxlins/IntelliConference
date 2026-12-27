@@ -120,7 +120,7 @@ onMounted(refresh)
         <el-form-item label="唯一编号"><el-input v-model="editing.ref" :disabled="editing.revision>0" /></el-form-item>
         <el-form-item label="名称 / 事项"><el-input v-model="editing.label" /></el-form-item>
         <el-form-item label="对接人"><el-input v-model="editing.contact" /></el-form-item>
-        <el-form-item label="地点 / 链接"><el-input v-model="editing.room" /></el-form-item>
+        <el-form-item :label="kind==='VENUE'?'会场名称（与议程、排班保持一致）':'地点 / 链接'"><el-input v-model="editing.room" /></el-form-item>
         <el-form-item v-if="owner" label="金额与币种">
           <el-input-number v-model="editing.amount" :precision="2" :min="0" />
           <el-input v-model="editing.currency" maxlength="3" style="width:90px;margin-left:12px" />

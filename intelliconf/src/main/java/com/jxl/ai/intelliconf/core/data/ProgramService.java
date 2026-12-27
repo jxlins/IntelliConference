@@ -17,6 +17,10 @@ import java.util.*;
 public class ProgramService {
     private final JdbcTemplate db;
     private final ConferenceMemberRoleService members;
+    private final ProgramReadiness readiness;
+
+    public record Presenter(@NotBlank @Size(max=80) String number,@NotBlank @Email @Size(max=150) String email,
+                            @NotBlank @Size(max=300) String evidence,@PositiveOrZero int revision) {}
 
     public record Slot(@NotBlank @Size(max=64) String number, @NotBlank @Size(max=255) String title,
                        @NotBlank @Size(max=160) String room, @NotBlank @Email @Size(max=150) String speaker,
@@ -27,7 +31,7 @@ public class ProgramService {
                        @NotNull @Size(max=500) String memo,@PositiveOrZero int revision) {}
     public record Change(String number,int revision,String summary,List<String> recipients) {}
     public record Agenda(String zone,boolean archived,List<Slot> slots,List<Change> changes,List<String> attendance,
-                         List<String> withdrawnSlots) {}
+                         List<String> withdrawnSlots,ProgramReadiness.Checks checks) {}
     private record Meeting(ZoneId zone,boolean archived,Instant opening,Instant closing,DataAccess access) {}
 
     private Meeting conference(long id,String user,boolean write) {
@@ -72,8 +76,9 @@ public class ProgramService {
                 ON p.conference_id=a.conference_id AND p.paper_no=a.paper_no
                 WHERE p.conference_id=? AND a.decision='WITHDRAWN'
                 """,String.class,id);
+        var checks=readiness.inspect(id,meeting.access().paperRead(),meeting.access().programWrite());
         if (!meeting.access().owner()) {
-            return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,List.of(),List.of(),withdrawn);
+            return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,List.of(),List.of(),withdrawn,checks);
         }
         var changes=db.query("""
                 SELECT slot_no,revision,summary,recipients FROM conf_program_change
@@ -83,7 +88,26 @@ public class ProgramService {
                 SELECT email FROM conf_registration WHERE conference_id=? AND checked_in_at IS NOT NULL
                 AND state IN ('PAID','FREE','WAIVED') ORDER BY email
                 """,String.class,id);
-        return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,changes,attendance,withdrawn);
+        return new Agenda(meeting.zone().getId(),meeting.archived(),schedule,changes,attendance,withdrawn,checks);
+    }
+
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
+    public void confirm(long id,String actor,Presenter entry) {
+        conference(id,actor,true);
+        if (!PaperExceptions.enabled(db,id,"papers") || !ResultBatches.signed(db,id))
+            throw new ClientException("请先签收最新录用名单");
+        if (entry.evidence().isBlank() || db.queryForObject("""
+                SELECT COUNT(*) FROM conf_paper WHERE conference_id=? AND paper_no=? AND decision='ACCEPTED'
+                """,Integer.class,id,entry.number())!=1)
+            throw new ClientException("请核对本会录用稿号并填写确认依据");
+        int revision=db.queryForObject("""
+                SELECT COALESCE(MAX(revision),0) FROM conf_paper_presenter WHERE conference_id=? AND paper_no=?
+                """,Integer.class,id,entry.number());
+        if (revision!=entry.revision()) throw new ClientException("报告人已更新，请刷新核对");
+        db.update("""
+                INSERT INTO conf_paper_presenter(conference_id,paper_no,revision,email,evidence,changed_by)
+                VALUES(?,?,?,?,?,?)
+                """,id,entry.number(),revision+1,entry.email().strip().toLowerCase(Locale.ROOT),entry.evidence().strip(),actor);
     }
 
     private Instant instant(LocalDateTime local,ZoneId zone) {
@@ -105,7 +129,7 @@ public class ProgramService {
         return result;
     }
 
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public void save(long id,String user,Slot input) {
         var meeting=conference(id,user,true);
         var from=instant(input.start(),meeting.zone());
