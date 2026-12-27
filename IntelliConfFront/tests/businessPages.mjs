@@ -82,6 +82,12 @@ export async function checkBusinessPages({frame,get,wait,input,button,doc,click}
       if (!['P-03','自动填入标题','demo@example.invalid'].every(value=>fields.includes(value))) throw Error('paper to slot')
     }
     if (page === 'operations' && get('.business-page').innerText.includes('其他分类的记录')) throw Error('ledger category')
+    if (page === 'operations') {
+      await wait(()=>get('.receipts')?.innerText.includes('FIELD-12'),'onsite follow-up')
+      get('.receipts button').click()
+      await wait(()=>button('新增现场遗留'),'field receipt action')
+      if (get('.receipts').innerText.includes('保密')) throw Error('unrelated receipt visible')
+    }
     if (page === 'conference-committee-init') {
       await click('重新发送')
       await wait(() => doc().body.innerText.includes('核对收件人和岗位'), 'recipient confirmation')
@@ -125,6 +131,10 @@ export function businessFixture(path) {
     })),
   }
   if (path.endsWith('/registration')) return {rows:[person],gaps:[],archived:path.includes('/4/')}
+  if (path.endsWith('/operations/delivery')) return [
+    {kind:'FIELD_REVIEW',label:'现场遗留',confirmed:0,pending:0,problems:['补录 FIELD-12']},
+    {kind:'FINANCE_CLOSE',label:'保密',confirmed:1,pending:0,problems:[]},
+  ]
   if (path.endsWith('/operations')) return [
     {kind:'VENUE',ref:'A01',label:'开幕会场',state:'OPEN'},
     {kind:'BUDGET',ref:'A02',label:'其他分类的记录',state:'OPEN'},

@@ -82,7 +82,7 @@ public class PaperExceptions {
 
     @Transactional(isolation=Isolation.READ_COMMITTED)
     public void change(Long id,String actor,Command c) {
-        if (!Set.of("REGISTRATION","FINAL","RIGHTS").contains(c.kind()) || c.basis().isBlank())
+        if (!Set.of("REGISTRATION","FINAL","RIGHTS","DELIVERY").contains(c.kind()) || c.basis().isBlank())
             throw new ClientException("请选择核对项并填写例外依据");
         if (db.queryForList("""
                 SELECT id FROM conferences WHERE id=? AND del_flag=0

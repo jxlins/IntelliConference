@@ -66,6 +66,9 @@ public class Operations {
         if (!STATES.contains(e.state())) throw new ClientException("记录类别或状态无效");
         if (e.end()!=null && e.start()!=null && !e.end().isAfter(e.start())) throw new ClientException("结束须晚于开始");
         if ("CONFIRMED".equals(e.state()) && e.memo().isBlank()) throw new ClientException("请注明核对依据或回执编号");
+        if ("FIELD_REVIEW".equals(e.kind()) && db.queryForObject("""
+                SELECT COUNT(*) FROM conf_onsite_event WHERE conference_id=? AND BINARY CONCAT('FIELD-',id)=BINARY ?
+                """,Integer.class,id,e.ref().strip())==0) throw new ClientException("请按 FIELD-事件编号填写本会现场记录");
         if (e.revision()==0) {
             if (db.queryForObject("SELECT COUNT(*) FROM conf_operation WHERE conference_id=? AND kind=? AND reference_no=?",
                     Integer.class,id,e.kind(),e.ref().strip())>0) throw new ClientException("该编号已存在，请编辑原记录");

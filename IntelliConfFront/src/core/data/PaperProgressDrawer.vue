@@ -16,6 +16,7 @@ const available = computed(() => {
   if (props.view.editable) {
     if (!props.row.marks.FINAL?.confirmed) options.push('FINAL')
     if (!props.row.marks.RIGHTS?.confirmed) options.push('RIGHTS')
+    if (!props.row.marks.DELIVERY?.confirmed) options.push('DELIVERY')
   }
   return options.filter(kind => !props.row.exceptions?.some(e => e.kind===kind && !e.closeNote && e.decision!=='REJECTED'))
 })

@@ -15,7 +15,8 @@ interface Entry {
 }
 const categories: Record<string,string> = {
   BUDGET:'预算', EXPENSE:'支出', VENUE:'场地合同', GUEST:'嘉宾', SPONSOR:'赞助',
-  RESULT:'外部结果交接', DELIVERY:'交付与归档',
+  RESULT:'外部结果交接', DELIVERY:'归档交接', CERTIFICATE:'证明发放', PUBLICATION:'出版交付',
+  FINANCE_CLOSE:'财务结算', FIELD_REVIEW:'现场遗留',
 }
 const states: Record<string,string> = { OPEN:'待处理', CONFIRMED:'已确认', CANCELLED:'已取消' }
 const route = useRoute()
@@ -28,6 +29,8 @@ const owner = ref(false)
 const archived = ref(false)
 const endpoint = ref('')
 const rows = ref<Entry[]>([])
+interface Check {kind:string; label:string; confirmed:number; pending:number; problems:string[]}
+const checks = ref<Check[]>([])
 const visible = computed(() => rows.value.filter(e => e.kind === kind.value))
 const editing = ref<Entry>()
 const busy = ref(false)
@@ -53,6 +56,7 @@ async function refresh() {
   busy.value = true
   error.value = ''
   rows.value = []
+  checks.value = []
   editing.value = undefined
   try {
     const context = await resolveConference(key)
@@ -64,6 +68,10 @@ async function refresh() {
     endpoint.value = `/api/conferences/${context.id}/operations`
     const entries: Entry[] = (await http.get(endpoint.value)).data.data
     rows.value = entries.filter(row => allowed.value.includes(row.kind))
+    if (allowed.value.some(k=>['FINANCE_CLOSE','PUBLICATION','CERTIFICATE','DELIVERY'].includes(k))) {
+      checks.value = (await http.get(endpoint.value+'/delivery')).data.data
+        .filter((row:Check)=>allowed.value.includes(row.kind))
+    }
   } catch(e:any) { error.value = e.response?.data?.message || e.message }
   finally { busy.value = false }
 }
@@ -92,9 +100,22 @@ onMounted(refresh)
         <span v-for="type in ['BUDGET','EXPENSE','SPONSOR']" :key="type">{{ categories[type] }} {{ ((sum[type] || 0)/100).toFixed(2) }}</span>
         <span>剩余预算 {{ (((sum.BUDGET||0)-(sum.EXPENSE||0))/100).toFixed(2) }}</span>
       </section>
+      <div v-if="checks.length" class="receipts">
+        <h3>会后交付核对</h3>
+        <button v-for="check in checks" :key="check.kind" type="button" :aria-pressed="kind===check.kind"
+          @click="kind=check.kind; search=state=''">
+          <strong>{{ check.label }}</strong> · 已确认 {{ check.confirmed }} · 待办 {{ check.pending }}
+          <span v-if="!check.problems.length">本项已核对</span>
+          <span v-for="issue in check.problems" :key="issue" class="issue">{{ issue }}</span>
+        </button>
+      </div>
       <el-tabs v-model="kind" @tab-change="search = state = ''">
         <el-tab-pane v-for="k in allowed" :key="k" :label="categories[k]" :name="k" />
       </el-tabs>
+      <p v-if="kind==='FIELD_REVIEW'">优先由当班主管处理异常或由接班人签收。班次已结束时，核实处置结果后按 FIELD-事件编号补录依据，原始现场记录保留。</p>
+      <p v-if="kind==='PUBLICATION'">在论文与作者核对每篇录用稿的交付凭据或获批例外，再登记出版批次回执。</p>
+      <p v-if="kind==='CERTIFICATE'">从议程与现场核对签到、实际报告和代讲例外，再登记证明发放回执。</p>
+      <p v-if="kind==='FINANCE_CLOSE'">登记财务结算回执编号和核对依据，避免在说明中填写个人账户信息。</p>
       <p v-if="kind === 'RESULT'">请在「论文与作者」签收最新版本，签收后会自动生成只读回执。手工新增记录仅用于补充说明，不能代替名单签收。</p>
       <RecordFilters v-model="search" v-model:state="state" :options="states"
         placeholder="编号、名称、对接人、地点或备注" :count="filtered.length" :total="visible.length" />
@@ -121,7 +142,7 @@ onMounted(refresh)
         <el-form-item label="名称 / 事项"><el-input v-model="editing.label" /></el-form-item>
         <el-form-item label="对接人"><el-input v-model="editing.contact" /></el-form-item>
         <el-form-item :label="kind==='VENUE'?'会场名称（与议程、排班保持一致）':'地点 / 链接'"><el-input v-model="editing.room" /></el-form-item>
-        <el-form-item v-if="owner" label="金额与币种">
+        <el-form-item v-if="owner && ['BUDGET','EXPENSE','SPONSOR'].includes(kind)" label="金额与币种">
           <el-input-number v-model="editing.amount" :precision="2" :min="0" />
           <el-input v-model="editing.currency" maxlength="3" style="width:90px;margin-left:12px" />
         </el-form-item>
@@ -133,6 +154,12 @@ onMounted(refresh)
   </main>
 </template>
 <style scoped>
+.receipts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:8px; margin-bottom:16px }
+.receipts h3 { grid-column:1/-1; margin:0; font-size:16px }
+.receipts button { padding:14px; background:white; color:#254459; border:1px solid #dce5ef; border-radius:10px; text-align:left; cursor:pointer; overflow-wrap:anywhere }
+.receipts button[aria-pressed=true] { border-color:#087568; background:#f2faf9 }
+.receipts span { display:block; margin-top:6px; color:#087568 }
+.receipts .issue { color:#994019 }
 header,section{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;margin:16px 0}
 section{padding:20px;background:#153c55;color:white;border-radius:12px}
 h1{font-size:26px;margin:6px 0}

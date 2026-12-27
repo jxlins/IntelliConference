@@ -7,6 +7,7 @@ import com.jxl.ai.intelliconf.core.data.PaperExceptions;
 import com.jxl.ai.intelliconf.core.data.PaperProgress;
 import com.jxl.ai.intelliconf.core.data.ProgramService;
 import com.jxl.ai.intelliconf.core.data.ProgramReadiness;
+import com.jxl.ai.intelliconf.core.data.DeliveryReview;
 import com.jxl.ai.intelliconf.core.data.RegistrationService;
 import com.jxl.ai.intelliconf.core.data.ShiftService;
 import com.jxl.ai.intelliconf.core.data.FieldService;
@@ -385,7 +386,8 @@ class LifecycleMysqlIT {
         var registrations = new com.jxl.ai.intelliconf.core.data.RegistrationService(db,members);
         var reviews = new ReviewFlow(db,members,tasks);
         var readiness = new ProgramReadiness(db);
-        var taskGate = new TaskGate(registrations,tasks,mapper(ConferenceMailAccountMapper.class),readiness);
+        var deliveryReview=new DeliveryReview(db,members);
+        var taskGate = new TaskGate(registrations,tasks,mapper(ConferenceMailAccountMapper.class),readiness,deliveryReview);
         var service = new ConferenceTaskServiceImpl(taskGate,
                 mapper(ConfTaskMailPlanMapper.class), null, tasks, mapper(ConfTaskDefMapper.class), stages,
                 mapper(ConfStageDefMapper.class), conference, null, null, mapper(ConfTaskAttachmentMapper.class),
@@ -750,7 +752,7 @@ class LifecycleMysqlIT {
         dates.put("rights","2027-05-11T18:00");
         dates.put("delivery","2027-08-01T18:00");
         var hybrid = new PlanService.Profile(1,new OrganizerPlan.Settings("HYBRID","Asia/Shanghai","English",
-                java.util.Set.of("papers","publication","paid","early","sponsor","tracks","hotel","mail"),dates));
+                java.util.Set.of("papers","publication","paid","early","sponsor","tracks","hotel","mail","certificate"),dates));
         var mixed = planner.preview(2,"1",hybrid);
         assertEquals(7,mixed.stages().size());
         assertEquals(3,mixed.handoffs().size());
@@ -880,6 +882,16 @@ class LifecycleMysqlIT {
         assertEquals(1, registrations.reminders(2).size());
         var exceptions = new PaperExceptions(db,members);
         var finals = taskIdFor.apply("COLLECT_CAMERA_READY_PAPERS");
+        assertTrue(deliveryReview.issue(2,"PUBLISH_PROCEEDINGS").contains("交付"));
+        assertThrows(ClientException.class, () -> deliveryReview.list(1L,"51"));
+        assertThrows(ClientException.class, () -> deliveryReview.list(2L,"4"));
+        assertNotNull(deliveryReview.issue(2L,"ISSUE_CERTIFICATES"));
+        records.save(2L,"2",new com.jxl.ai.intelliconf.core.data.Operations.Entry("CERTIFICATE","C1","Proof",
+                "CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"batch",0));
+        assertNull(deliveryReview.issue(2L,"ISSUE_CERTIFICATES"));
+        records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry("PUBLICATION","P1","Proceedings",
+                "CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"batch",0));
+        assertTrue(deliveryReview.issue(2,"PUBLISH_PROCEEDINGS").contains("P2"));
         var rights = taskIdFor.apply("COLLECT_COPYRIGHT_FORMS");
         assertEquals(List.of("P2"),service.getTaskSystemCheck(2L,finals,"1").getMissingPaperNumbers());
         assertFalse(service.getTaskSystemCheck(2L,rights,"1").getCanComplete());
@@ -1105,10 +1117,17 @@ class LifecycleMysqlIT {
                 java.util.Map.of("launch","2023-11-01T10:00","registration","2023-12-31T10:00",
                         "start","2024-01-01T09:00","end","2024-01-03T16:00","close","2024-04-01T10:00"));
         planner.apply(2,"1",new PlanService.Profile(3,past));
-        for (var kind:List.of("GUEST","DELIVERY")) {
+        assertTrue(deliveryReview.issue(2,"SETTLE_CONFERENCE_FINANCES").contains("财务"));
+        for (var kind:List.of("GUEST","DELIVERY","FINANCE_CLOSE")) {
             records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry(kind,"test","Receipt",
                     "CONFIRMED","","",null,null,"USD",java.math.BigDecimal.ZERO,"verified",0));
         }
+        assertNull(deliveryReview.issue(2,"SETTLE_CONFERENCE_FINANCES"));
+        assertFalse(deliveryReview.list(2L,"1").stream().anyMatch(r -> r.kind().equals("CERTIFICATE")));
+        assertThrows(ClientException.class, () -> records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry(
+                "FIELD_REVIEW","FIELD-9999999","unknown","CONFIRMED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"invalid",0)));
+        assertThrows(ClientException.class, () -> records.save(2L,"2",new com.jxl.ai.intelliconf.core.data.Operations.Entry(
+                "FINANCE_CLOSE","test","Receipt","CANCELLED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"wrong role",1)));
         var openTasks=db.queryForList("""
                 SELECT t.id FROM conf_task t JOIN conf_stage s ON s.id=t.stage_id
                 WHERE t.conference_id=2 AND t.task_status NOT IN ('COMPLETED','CANCELLED')
@@ -1136,6 +1155,8 @@ class LifecycleMysqlIT {
             }
         }
         assertEquals("ARCHIVED",conference.selectById(2L).getCurrentState());
+        assertThrows(ClientException.class, () -> records.save(2L,"1",new com.jxl.ai.intelliconf.core.data.Operations.Entry(
+                "FINANCE_CLOSE","test","Receipt","CANCELLED","","",null,null,"CNY",java.math.BigDecimal.ZERO,"late",1)));
         assertThrows(ClientException.class, () -> program.confirm(2L,"1",presenter));
         assertFalse(progress.view(2L,"1").editable());
         assertThrows(ClientException.class, () -> progress.record(2L,"1",new PaperProgress.Update("P1","FINAL",false,"closed",3)));

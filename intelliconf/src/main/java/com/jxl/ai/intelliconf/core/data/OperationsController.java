@@ -13,6 +13,12 @@ import java.util.List;
 @RequestMapping("/api/conferences/{id}/operations")
 public class OperationsController {
     private final Operations service;
+    private final DeliveryReview delivery;
+
+    @GetMapping("/delivery")
+    public Result<List<DeliveryReview.Check>> delivery(@PathVariable Long id) {
+        return Results.success(delivery.list(id,UserContext.getUserId()));
+    }
 
     @GetMapping
     public Result<List<Operations.Entry>> list(@PathVariable Long id) {

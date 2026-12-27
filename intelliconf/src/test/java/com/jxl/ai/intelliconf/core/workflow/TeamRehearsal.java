@@ -57,7 +57,8 @@ final class TeamRehearsal {
         var permissions=new ConferencePermissionServiceImpl(conference);
         reviews=new ReviewFlow(db,members,tasks);
         var readiness=new ProgramReadiness(db);
-        var gate=new TaskGate(new RegistrationService(db,members),tasks,mapper(ConferenceMailAccountMapper.class),readiness) {
+        var gate=new TaskGate(new RegistrationService(db,members),tasks,mapper(ConferenceMailAccountMapper.class),readiness,
+                new DeliveryReview(db,members)) {
             @Override public void check(ConfTaskDO row,Date instant) {
                 // Only advance the scheduling check, never skip evidence, dependency or permission checks.
                 super.check(row,afterMeeting ? Date.from(now.plusDays(60).atZone(zone).toInstant()) : instant);
@@ -202,6 +203,7 @@ final class TeamRehearsal {
                 assertTrue(held);
                 afterMeeting=true;
                 record("DELIVERY",2);
+                record("FINANCE_CLOSE",staff.get("FINANCE_OFFICER"));
                 long close=task(EvidenceCheck.CLOSE);
                 attachments.uploadAttachment(1L,close,new MockMultipartFile("file","early.txt","text/plain",new byte[]{1}),as(2));
                 var early=workflow.getTaskSystemCheck(1L,close,as(3));

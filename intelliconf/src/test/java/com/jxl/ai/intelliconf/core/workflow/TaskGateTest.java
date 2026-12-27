@@ -22,7 +22,7 @@ class TaskGateTest {
 
     @Test void respectsPrerequisitesAndTime() {
         var mapper = mock(ConfTaskMapper.class);
-        var gate = new TaskGate(null,mapper,null,null);
+        var gate = new TaskGate(null,mapper,null,null,mock(com.jxl.ai.intelliconf.core.data.DeliveryReview.class));
         var task = ConfTaskDO.builder().conferenceId(7L).taskCode("PUBLISH_CFP").plannedStartTime(new Date(20)).build();
         assertThrows(ClientException.class, () -> gate.check(task, new Date(19)));
         verifyNoInteractions(mapper);

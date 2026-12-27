@@ -8,7 +8,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class DataAccessTest {
     @Test void rolesCombineWithoutGrantingOwnerPrivileges() {
         var access = DataAccess.forRoles(Set.of("LOCAL_CHAIR", "PUBLICATION_CHAIR"));
-        assertEquals(Set.of("VENUE", "GUEST"), access.operations());
+        assertEquals(Set.of("VENUE", "GUEST", "PUBLICATION"), access.operations());
+        assertEquals(Set.of("FINANCE_CLOSE"), DataAccess.forRoles(Set.of("FINANCE_OFFICER")).operations());
         assertTrue(access.paperRead());
         assertFalse(access.paperWrite());
         assertTrue(access.programRead());

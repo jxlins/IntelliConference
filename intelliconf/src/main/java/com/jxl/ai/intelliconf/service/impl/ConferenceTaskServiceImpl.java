@@ -1157,10 +1157,16 @@ public class ConferenceTaskServiceImpl implements ConferenceTaskService {
                 }
             }
             if (EvidenceCheck.CLOSE.equals(task.getTaskCode())) {
-                String issue=taskGate.paperIssue(conferenceId);
+                String issue=taskGate.closingIssue(conferenceId);
+                if (issue==null && unfinished==0 && taskGate.usesLedger(conferenceId)) {
+                    long remaining=conferenceTaskMapper.selectCount(Wrappers.lambdaQuery(ConfTaskDO.class)
+                            .eq(ConfTaskDO::getConferenceId,conferenceId).ne(ConfTaskDO::getId,task.getId())
+                            .notIn(ConfTaskDO::getTaskStatus,"COMPLETED","CANCELLED"));
+                    if (remaining>0) issue="请先办结或按权限取消剩余 "+remaining+" 项任务";
+                }
                 if (issue!=null) {
                     result.setCanComplete(false);
-                    result.setMessage(issue+"。请核对逐稿进度与例外。");
+                    result.setMessage(issue+"。请核对交付清单与工作台。");
                 }
             }
             return result;

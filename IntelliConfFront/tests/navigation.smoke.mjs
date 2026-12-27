@@ -28,7 +28,7 @@ const conferences = ['A', 'B'].map((shortName, i) => ({
   currentState:'PREPARING', meetingZone:'Asia/Shanghai',
   organizer: !i, setupStatus: 'TASK_GENERATED', startTime: dateAfter(i ? -12 : 7),
   endTime: dateAfter(i ? -10 : 9), city: i ? '苏州' : '杭州',
-  dataAccess: { owner:!i, operations: i ? [] : ['VENUE'], programRead: !i, programWrite: !i, paperRead: !i },
+  dataAccess: { owner:!i, operations: i ? [] : ['VENUE','DELIVERY','FIELD_REVIEW'], programRead: !i, programWrite: !i, paperRead: !i },
 }))
 const tasks = [
   {taskName:'核对主旨报告人',personalState:'ASSIGNED',taskStatus:'REJECTED',reviewComment:'请补充报告题目',days:-1},

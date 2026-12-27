@@ -1,7 +1,7 @@
 export interface Paper { number:string; title:string; decision:string; authors:string[] }
 export const items = { FINAL:'终稿', RIGHTS:'版权授权', DELIVERY:'出版交付' } as const
 export type Kind = keyof typeof items
-export const exceptionKinds = { REGISTRATION:'作者注册', FINAL:'终稿', RIGHTS:'版权授权' } as const
+export const exceptionKinds = { REGISTRATION:'作者注册', FINAL:'终稿', RIGHTS:'版权授权', DELIVERY:'不纳入出版交付' } as const
 export type ExceptionKind = keyof typeof exceptionKinds
 export interface ExceptionEntry {
   id:string|number; kind:ExceptionKind; version:number; decision:'PENDING'|'APPROVED'|'REJECTED'

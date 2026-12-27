@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.jxl.ai.intelliconf.common.convention.exception.ClientException;
 import com.jxl.ai.intelliconf.core.data.RegistrationService.Coverage;
 import com.jxl.ai.intelliconf.core.data.ProgramReadiness;
+import com.jxl.ai.intelliconf.core.data.DeliveryReview;
 import com.jxl.ai.intelliconf.dao.entity.ConfTaskDO;
 import com.jxl.ai.intelliconf.dao.entity.ConferenceMailAccountDO;
 import com.jxl.ai.intelliconf.dao.mapper.ConfTaskMapper;
@@ -42,6 +43,12 @@ public class TaskGate {
 
     private final ConferenceMailAccountMapper accounts;
     private final ProgramReadiness readiness;
+    private final DeliveryReview delivery;
+
+    public String closingIssue(Long id) {
+        String issue=paperIssue(id);
+        return issue!=null ? issue : delivery.issue(id,EvidenceCheck.CLOSE);
+    }
 
     public String programIssue(Long id,String code) {
         return ProgramReadiness.TASKS.contains(code) ? readiness.issue(id,code) : null;
@@ -99,6 +106,8 @@ public class TaskGate {
             String issue=paperIssue(id);
             if (issue!=null) throw new ClientException(issue);
         }
+        String deliveryIssue=delivery.issue(id,task.getTaskCode());
+        if (deliveryIssue!=null) throw new ClientException(deliveryIssue);
         if (Set.of("PUBLISH_FINAL_PROGRAM","ACTUAL_PRESENTATIONS","CHECK_PROGRAM_CONFLICTS",
                 "PUBLISH_PROCEEDINGS","ISSUE_CERTIFICATES").contains(task.getTaskCode())) {
             boolean actual = !Set.of("PUBLISH_FINAL_PROGRAM","CHECK_PROGRAM_CONFLICTS").contains(task.getTaskCode());
